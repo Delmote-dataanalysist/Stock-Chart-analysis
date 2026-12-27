@@ -121,7 +121,7 @@ function item(o) {
   else { const g = o.close / o.avg - 1; v = `<b class="${g >= 0 ? "pos" : "neg"}">${pct(g)}</b><small>${md(o.entryDate)} 매수 · ${o.held}/5일</small>`; }
   const can = o.status === "new" || o.status === "hold" || o.status === "wait", on = typeof HOLD !== "undefined" && HOLD.some(h => h.tk === o.tk);
   const hb = can || on ? `<button class="hb" data-hold="${esc(o.tk)}" aria-pressed="${on}" aria-label="${esc(n || o.tk)} ${on ? "보유 해제" : "보유로 표시"}">${on ? "✓ 보유" : "+ 보유"}</button>` : "";
-  return `<div class="itemw"><button class="item${o.tk === sel ? " sel" : ""}" data-tk="${esc(o.tk)}">${av(o)}<span class="nm"><b>${esc(n || o.tk)}${o.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(mk(o.tk))}${n ? esc(o.tk) + " · " : ""}종가 ${won(o.close)}</small></span><span class="val">${v}</span></button>${hb}</div>`;
+  return `<div class="itemw"><button class="item${o.tk === sel ? " sel" : ""}" data-tk="${esc(o.tk)}">${av(o)}<span class="nm"><b>${esc(n || o.tk)}${o.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(mk(o.tk))}${n ? esc(o.tk) + " · " : ""}<span style="white-space:nowrap">종가 ${won(o.close)}</span></small></span><span class="val">${v}</span></button>${hb}</div>`;
 }
 function render(userPick) {
   if (!res) return;
