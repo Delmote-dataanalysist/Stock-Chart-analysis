@@ -234,6 +234,7 @@ $("cpList").onclick = () => {
 // ---------- 내 보유 종목 (이 브라우저에만 저장) ----------
 const HKEY = "eHold1", DATA_URL = "https://delmote-dataanalysist.github.io/Stock-Chart-analysis/e-rule-site/data/latest.csv";
 let HOLD = [];
+const ADDOPEN = new Set();
 try { HOLD = JSON.parse(localStorage.getItem(HKEY) || "[]"); if (!Array.isArray(HOLD)) HOLD = []; } catch (e) { HOLD = []; }
 const hSave = () => { try { localStorage.setItem(HKEY, JSON.stringify(HOLD)); } catch (e) {} };
 const sp = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
@@ -243,8 +244,9 @@ const lastRow = tk => { const x = rawBy.get(tk); if (!x || !x.length) return nul
 function evalHold(p) {
   const nm = p.name || names[p.tk] || p.tk, base = { p, nm };
   const b1 = p.px, q1 = p.qty || null, added = !!p.added, leader = !!p.leader;
-  const addPx = R(b1 * 0.9);
-  const avg = added ? (b1 + addPx) / 2 : b1, qty = q1 ? (added ? q1 * 2 : q1) : null;
+  const addPx = R(b1 * 0.9), a2 = p.addPx2 || addPx, q2 = p.addQty || q1;
+  const avg = !added ? b1 : (q1 && q2 ? (b1 * q1 + a2 * q2) / (q1 + q2) : (b1 + a2) / 2);
+  const qty = q1 ? (added ? q1 + (q2 || q1) : q1) : null;
   const stop = (added || !leader) ? avg * 0.9 : b1 * 0.95 * 0.9, tp = avg * 1.05;
   const lv = { ...base, b1, q1, added, leader, addPx, avg, qty, stop, tp, cl: null };
   const r = lastRow(p.tk);
@@ -278,17 +280,18 @@ function renderHold() {
     `<div class="mets">${met("손절가", won(e.stop) + "원")}${met("오늘 종가", won(e.cl) + "원")}${met("오늘 저가", won(e.r.l) + "원")}${met("평균가 대비", sp(e.g), e.g >= 0 ? "pos" : "neg")}</div></div>`).join("") + "</div>";
   a += adds.map(e => `<div class="addc"><div class="addc-h">＋ 추매 · ${esc(e.nm)}</div><p>오늘 저가가 추매가에 닿았어요. 같은 수량을 더 사면 이렇게 바뀝니다.</p>` +
     `<div class="mets">${met("추매가", won(e.addPx) + "원")}${met("수량", e.q1 ? e.q1.toLocaleString("ko-KR") + "주" : "같은 수량")}${met("새 평균가", won(e.navg) + "원")}${met("새 손절가", won(e.navg * 0.9) + "원")}${met("새 익절가", won(e.navg * 1.05) + "원")}</div>` +
-    `<div style="margin-top:10px"><button class="cp" data-act="added" data-id="${e.p.id}">추매했어요</button></div></div>`).join("");
+    `<div style="margin-top:10px"><button class="cp addbtn2" data-act="addopen" data-id="${e.p.id}">추매했어요 (가격·수량 넣기)</button></div></div>`).join("");
   a += dones.map(e => `<div class="donec"><b>익절 · ${esc(e.nm)}</b> 오늘 고가 ${won(e.r.h)}원이 익절가 ${won(e.tp)}원(+5%)에 닿았어요. 정리했다면 목록에서 지워 주세요.</div>`).join("");
   $("hAlerts").innerHTML = a;
   $("hList").innerHTML = ev.length ? ev.map(e => {
-    const p = e.p, del = `<button class="cp" data-act="edit" data-id="${p.id}">고치기</button><button class="cp" data-act="del" data-id="${p.id}">삭제</button>`;
-    const head = `<button class="hname" data-act="go" data-tk="${esc(p.tk)}"><b>${esc(e.nm)}${p.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(p.tk)} · ${md(p.date)} 매수 · ${won(p.px)}원${p.qty ? " × " + p.qty.toLocaleString("ko-KR") + "주" : ""}${p.added ? " · 추매 완료" : ""}</small></button>`;
-    const btn = `<button class="cp${!p.added && p.leader ? " addbtn2" : ""}" data-act="${p.added ? "unadd" : "added"}" data-id="${p.id}" title="추매가 ${won(e.addPx)}원">${p.added ? "추매 취소" : "추매했어요"}</button>`;
-    if (e.kind === "miss" || e.kind === "pending") return `<div class="hrow">${head}${track(e)}<div class="hval"><b style="color:var(--faint)">–</b><small>${e.kind === "miss" ? "이 데이터에 없는 종목" : "데이터 올라오면 계산"}</small></div><div class="hbtn">${btn}${del}</div></div>`;
+    const p = e.p, del = `<button class="cp" data-act="edit" data-id="${p.id}">매수 고치기</button><button class="cp" data-act="del" data-id="${p.id}">삭제</button>`;
+    const head = `<button class="hname" data-act="go" data-tk="${esc(p.tk)}"><b>${esc(e.nm)}${p.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(p.tk)} · ${md(p.date)} 매수 · ${won(p.px)}원${p.qty ? " × " + p.qty.toLocaleString("ko-KR") + "주" : ""}${p.added ? ` · 추매 ${won(p.addPx2 || R(p.px * 0.9))}원${p.addQty ? " × " + p.addQty.toLocaleString("ko-KR") + "주" : ""} → 평균 ${won(e.avg)}원` : ""}</small></button>`;
+    const btn = `<button class="cp${!p.added && p.leader ? " addbtn2" : ""}" data-act="addopen" data-id="${p.id}" title="규칙 추매가 ${won(e.addPx)}원">${p.added ? "추매 고치기" : "추매했어요"}</button>`;
+    const af = ADDOPEN.has(p.id) ? `<form class="addform" data-id="${p.id}"><span>추매</span><label>가격(원)<input name="ap" inputmode="numeric" value="${p.added ? (p.addPx2 || e.addPx) : e.addPx}"></label><label>수량(주)<input name="aq" inputmode="numeric" value="${p.added ? (p.addQty || "") : (p.qty || "")}" placeholder="${p.qty ? "" : "비워도 돼요"}"></label><button class="pbtn" type="submit">저장</button>${p.added ? `<button class="cp" type="button" data-act="unadd" data-id="${p.id}">추매 취소</button>` : ""}<button class="cp" type="button" data-act="addclose" data-id="${p.id}">닫기</button><p class="err" aria-live="polite"></p></form>` : "";
+    if (e.kind === "miss" || e.kind === "pending") return `<div class="hrow">${head}${track(e)}<div class="hval"><b style="color:var(--faint)">–</b><small>${e.kind === "miss" ? "이 데이터에 없는 종목" : "데이터 올라오면 계산"}</small></div><div class="hbtn">${btn}${del}</div>${af}</div>`;
     const note = e.kind === "stop" ? '<small class="warn">손절</small>' : e.kind === "add" ? '<small class="warn" style="color:var(--add)">추매 차례</small>' : e.kind === "done" ? '<small style="color:var(--tp);font-weight:600">익절 도달</small>'
       : `<small${e.held >= 4 ? ' class="warn"' : ""}>${e.held}/5일${e.held >= 5 ? " · 오늘 종가 정리" : e.held === 4 ? " · 내일 종가 정리" : ""}</small>`;
-    return `<div class="hrow">${head}${track(e)}<div class="hval"><b class="${e.g >= 0 ? "pos" : "neg"}">${sp(e.g)}</b>${note}</div><div class="hbtn">${btn}${del}</div></div>`;
+    return `<div class="hrow">${head}${track(e)}<div class="hval"><b class="${e.g >= 0 ? "pos" : "neg"}">${sp(e.g)}</b>${note}</div><div class="hbtn">${btn}${del}</div>${af}</div>`;
   }).join("") : '<div class="empty">아직 넣은 종목이 없어요. 아래에서 산 종목을 추가해 주세요.</div>';
   document.title = (stops.length ? `(손절 ${stops.length}) ` : "") + "E규칙 종목 차트";
 }
@@ -338,10 +341,22 @@ $("hold").addEventListener("click", ev => {
     $("hForm").scrollIntoView({ behavior: "auto", block: "center" }); $("hPx").focus(); return;
   }
   if (b.dataset.act === "del") { if (!confirm(`${h.name || h.tk} 종목을 목록에서 지울까요?`)) return; HOLD = HOLD.filter(x => x !== h); hSave(); renderHold(); render(); return; }
-  if (b.dataset.act === "added") h.added = true;
-  if (b.dataset.act === "unadd") h.added = false;
+  if (b.dataset.act === "addopen") { ADDOPEN.add(h.id); renderHold(); const f = document.querySelector(`.addform[data-id="${h.id}"]`); if (f) { f.scrollIntoView({ block: "center" }); f.querySelector("[name=ap]").focus(); } return; }
+  if (b.dataset.act === "addclose") { ADDOPEN.delete(h.id); renderHold(); return; }
+  if (b.dataset.act === "unadd") { h.added = false; delete h.addPx2; delete h.addQty; ADDOPEN.delete(h.id); toast("추매를 취소했어요"); }
   hSave(); renderHold();
 });
+$("hold").addEventListener("submit", ev => {
+  const f = ev.target.closest(".addform"); if (!f) return;
+  ev.preventDefault();
+  const h = HOLD.find(x => x.id === f.dataset.id); if (!h) return;
+  const ap = toNum(f.querySelector("[name=ap]").value), qs = f.querySelector("[name=aq]").value.trim(), aq = toNum(qs), er = f.querySelector(".err");
+  if (!(ap > 0)) { er.textContent = "추매 가격을 숫자로 넣어 주세요."; return; }
+  if (qs && (!(aq > 0) || aq % 1)) { er.textContent = "추매 수량은 1주 이상 정수로 넣어 주세요. 비워 두면 처음과 같은 수량으로 봐요."; return; }
+  h.added = true; h.addPx2 = ap; h.addQty = qs ? aq : null; ADDOPEN.delete(h.id);
+  hSave(); renderHold(); toast(`${h.name || h.tk} 추매를 넣었어요`);
+});
+$("hold").addEventListener("input", ev => { const f = ev.target.closest(".addform"); if (f) f.querySelector(".err").textContent = ""; });
 function toggleHold(tk) {
   const ex = HOLD.find(h => h.tk === tk), nm = names[tk] || tk;
   if (ex) {
@@ -388,9 +403,9 @@ $("hCopyAlert").onclick = () => res && copy(alertText(), "오늘 알림 문구�
 $("hCopyCsv").onclick = () => {
   if (!res) return; if (!HOLD.length) { toast("넣은 종목이 없어요"); return; }
   const c = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
-  const say = HOLD.map(h => `- ${h.name || names[h.tk] || h.tk}(${h.tk}) ${md(h.date)} ${won(h.px)}원${h.qty ? ` ${h.qty.toLocaleString("ko-KR")}주` : ""}${h.added ? ", 추매함" : ""}${h.leader ? ", 대장주" : ""}`);
-  const lines = [`[내 보유 종목 업데이트] E규칙 사이트에서 복사 (${md(res.last)} 데이터 기준). 이 목록으로 내 보유 종목을 바꿔 줘.`].concat(say, "", "티커,종목명,매수일,매수가,수량,추매여부,메모",
-    HOLD.map(h => [h.tk, c(h.name || names[h.tk] || ""), h.date, h.px, h.qty || "", h.added ? "O" : "", h.leader ? "대장주" : ""].join(",")));
+  const say = HOLD.map(h => `- ${h.name || names[h.tk] || h.tk}(${h.tk}) ${md(h.date)} ${won(h.px)}원${h.qty ? ` ${h.qty.toLocaleString("ko-KR")}주` : ""}${h.added ? `, 추매 ${won(h.addPx2 || R(h.px * 0.9))}원${h.addQty ? ` ${h.addQty.toLocaleString("ko-KR")}주` : ""}` : ""}${h.leader ? ", 대장주" : ""}`);
+  const lines = [`[내 보유 종목 업데이트] E규칙 사이트에서 복사 (${md(res.last)} 데이터 기준). 이 목록으로 내 보유 종목을 바꿔 줘.`].concat(say, "", "티커,종목명,매수일,매수가,수량,추매여부,메모,추매가,추매수량",
+    HOLD.map(h => [h.tk, c(h.name || names[h.tk] || ""), h.date, h.px, h.qty || "", h.added ? "O" : "", h.leader ? "대장주" : "", h.added ? (h.addPx2 || R(h.px * 0.9)) : "", h.added ? (h.addQty || "") : ""].join(",")));
   copy(lines.join("\n"), `보유 ${HOLD.length}종목을 복사했어요. 채팅에 붙여 넣어 보내 주세요`);
 };
 const PROMPT = `너는 한국 주식 단타 규칙(후보 E)을 계산해서 저녁마다 정리해 주는 도우미야. 매수 추천은 하지 말고, 아래 규칙대로 계산한 결과만 알려 줘.
@@ -409,7 +424,7 @@ const PROMPT = `너는 한국 주식 단타 규칙(후보 E)을 계산해서 저
 [자료]
 1. 전 종목 일봉 CSV: ${DATA_URL}
    이 주소에서 받아. 매일 장 마감 뒤 갱신돼. (열: 티커, 시가, 고가, 저가, 종가, 거래량, 거래대금, 등락률, 시가총액, 날짜, 종목명, 시장. 티커는 6자리 글자로 읽어.) 받을 수 없으면 내가 파일로 줄게.
-2. 내 보유 종목 (열: 티커,종목명,매수일,매수가,수량,추매여부,메모). 추매여부가 O면 매수가 −10%에 같은 수량을 더 산 것이고, 메모에 "대장주"가 있으면 대장주로 봐. 없으면 "보유 없음".
+2. 내 보유 종목 (열: 티커,종목명,매수일,매수가,수량,추매여부,메모,추매가,추매수량). 추매여부가 O면 추매가에 추매수량만큼 더 산 것이야. 추매가가 비어 있으면 매수가 −10%(반올림), 추매수량이 비어 있으면 처음 수량과 같다고 봐. 추매 뒤 평균가 = (매수가×수량 + 추매가×추매수량) ÷ (수량 + 추매수량), 수량이 없으면 (매수가 + 추매가) ÷ 2. 메모에 "대장주"가 있으면 대장주로 봐. 없으면 "보유 없음".
 
 [계산 규칙: 후보 E]
 - 전처리: 거래량 0 또는 시가 0인 날은 뺀다. 전날 종가×(1+등락률)과 오늘 종가가 3% 넘게 다르면 액면분할·병합으로 보고 과거 가격을 그 비율만큼 보정한다.
