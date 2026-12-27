@@ -46,7 +46,7 @@
 
   // opt: { topN: 5, recentExit: 3 }
   function screen(rows, opt) {
-    opt = Object.assign({ topN: 5, recentExit: 3, level: 0.5 }, opt || {});
+    opt = Object.assign({ topN: 5, recentExit: 999, level: 0.5 }, opt || {});
     const lv = opt.level;
     const by = new Map();
     for (const r of rows) {
@@ -86,13 +86,20 @@
       const byCap = arr.map((s, k) => [s, k]).sort((a, b) => b[0].r.cap - a[0].r.cap || a[1] - b[1]);
       byCap.forEach(([s], k) => s.rank = k + 1);
     }
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), skip = {};
+    const eok = v => Math.round(v / 1e8).toLocaleString("ko-KR");
     for (const d of dates.filter(d => recent.has(d))) {
       const arr = surgeBy.get(d) || [];
       for (const s of arr) {
         if (seen.has(s.tk)) continue;
-        if (arr.length < 2 || !(nLim.get(d) >= 1)) continue;
-        if (!(s.r.cap >= 8e10 && s.r.cap < 2e12)) continue;
+        if (arr.length < 2 || !(nLim.get(d) >= 1)) {
+          if (!skip[s.tk]) skip[s.tk] = `${d.slice(5).replace("-", "/")}에 ${s.r.r.toFixed(1)}% 올랐지만, 그날 15% 넘게 오른 종목이 ${arr.length}개, 상한가가 ${nLim.get(d) || 0}개라 '2개 이상 급등·상한가 1개 이상' 조건에 맞지 않습니다.`;
+          continue;
+        }
+        if (!(s.r.cap >= 8e10 && s.r.cap < 2e12)) {
+          if (!skip[s.tk]) skip[s.tk] = `${d.slice(5).replace("-", "/")}에 ${s.r.r.toFixed(1)}% 올랐지만, 그날 시가총액이 ${eok(s.r.cap)}억이라 800억~2조 범위 밖입니다.`;
+          continue;
+        }
         seen.add(s.tk);
         const x = by.get(s.tk), i = s.i;
         if (i < 1) continue;
@@ -114,9 +121,9 @@
           if (n - i >= 15) {
             // 진입 기간(15거래일)이 끝남
             const endIdx = i + 15;
-            if (cond && n - endIdx < opt.recentExit) {
+            if (n - endIdx < opt.recentExit) {
               const H = hiMax(i, Math.min(n, endIdx)), l5 = H - lv * (H - L);
-              out.push(Object.assign(base, { status: "exit", exitReason: "진입 기간 만료", exitDate: x[Math.min(n, endIdx)].d,
+              out.push(Object.assign(base, { status: "exit", exitReason: cond ? "진입 기간 만료" : "조건 미충족 만료", exitDate: x[Math.min(n, endIdx)].d,
                 H, l5, buy: l5, close, cond, condDay, ...levels(l5, leader, false) }));
             }
             continue;
@@ -155,7 +162,7 @@
       o.f382 = fib(0.382); o.f5 = fib(0.5); o.f618 = fib(0.618); o.f786 = fib(0.786);
       o.dist = o.close / o.buy - 1;
     }
-    return { last, dates, list: out, level: lv };
+    return { last, dates, list: out, level: lv, skip, recent: dates.slice(-16) };
   }
 
   function levels(l5, leader) {
