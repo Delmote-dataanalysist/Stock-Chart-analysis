@@ -15,8 +15,8 @@ function addTD(d, k) {
   return t.toISOString().slice(0, 10);
 }
 
-const ST = { new: "오늘 매수", hold: "매수 가능", wait: "매수 대기", watch: "관찰", exit: "종료" };
-const TABS = [["new", "오늘 매수"], ["hold", "매수 가능"], ["wait", "매수 대기"], ["exit", "종료"], ["watch", "관찰"]];
+const ST = { new: "오늘부터 매수 가능", hold: "매수 가능", wait: "매수 대기", watch: "관찰", exit: "종료" };
+const TABS = [["new", "오늘부터 매수"], ["hold", "매수 가능"], ["wait", "매수 대기"], ["exit", "종료"], ["watch", "관찰"]];
 const AV = ["#4e7cf6", "#12a37f", "#e3803a", "#8b6cf2", "#e0517a", "#2a9fc0", "#6b7684", "#c79a12"];
 let F = { tab: "wait", leader: false, near: false, fib: false, tf: "d" };
 try { Object.assign(F, JSON.parse(localStorage.getItem("eChart3") || "{}")); } catch (e) {}
@@ -116,6 +116,8 @@ function item(o) {
   let v;
   if (o.status === "wait" || o.status === "watch") v = `<b>${pct(o.dist)}</b><small>${md(addTD(lb(o), o.daysLeft))}까지 진입</small>`;
   else if (o.status === "exit") v = o.ret != null ? `<b class="${o.ret >= 0 ? "pos" : "neg"}">${esc(o.exitReason)} ${pct(o.ret)}</b><small>${md(o.exitDate)} 종료</small>` : `<b style="color:var(--faint)">${esc(o.exitReason)}</b><small>${md(o.exitDate)} 종료</small>`;
+  else if (o.status === "new" && sameTP(o)) v = `<b class="pos">당일 +5% 넘음</b><small>다음 날 시가 익절 확인</small>`;
+  else if (o.status === "new") { const g = o.close / o.avg - 1; v = `<b class="${g >= 0 ? "pos" : "neg"}">${pct(g)}</b><small>${md(o.entryDate)}부터 매수 가능</small>`; }
   else { const g = o.close / o.avg - 1; v = `<b class="${g >= 0 ? "pos" : "neg"}">${pct(g)}</b><small>${md(o.entryDate)} 매수 · ${o.held}/5일</small>`; }
   const can = o.status === "new" || o.status === "hold" || o.status === "wait", on = typeof HOLD !== "undefined" && HOLD.some(h => h.tk === o.tk);
   const hb = can || on ? `<button class="hb" data-hold="${esc(o.tk)}" aria-pressed="${on}" aria-label="${esc(n || o.tk)} ${on ? "보유 해제" : "보유로 표시"}">${on ? "✓ 보유" : "+ 보유"}</button>` : "";
@@ -180,11 +182,13 @@ function show(tk, scroll) {
   fibLabel(); draw(); if (typeof syncBuyBtn === "function") syncBuyBtn();
   if (scroll && innerWidth <= 960) $("view").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
+function sameTP(o) { const r = o.bars && o.bars[o.entryIdx]; return !!(o.status === "new" && r && r.h >= o.tp); }
 function explain(o) {
   const rest = o.leader
     ? (o.addDone ? `이미 한 번 더 샀고, ${won(o.stop)}원이면 손절합니다.` : `${won(o.add)}원(−10%)이면 같은 금액을 더 사고 ${won(o.stop)}원에서 손절합니다.`)
     : `${won(o.stop)}원(−10%)이면 손절합니다.`;
-  if (o.status === "new") return `${md(o.entryDate)}에 0.5 가격 ${won(o.buy)}원에 매수됐습니다. ${md(addTD(lb(o), 5))}까지 ${won(o.tp)}원(+5%)이면 익절하고, ${rest} 그때까지 둘 다 없으면 ${md(addTD(lb(o), 5))} 종가에 정리합니다.`;
+  if (o.status === "new" && sameTP(o)) { const r = o.bars[o.entryIdx]; return `${md(o.entryDate)}에 저가가 0.5 가격 ${won(o.buy)}원에 닿아 이날부터 매수 가능해졌고, 같은 날 고가가 ${won(r.h)}원으로 익절가 ${won(o.tp)}원(+5%)을 넘었습니다. 일봉으로는 매수와 고가 중 무엇이 먼저였는지 알 수 없어서, 규칙은 다음 거래일부터 익절을 봅니다. 다음 거래일 시가가 ${won(o.tp)}원 이상이면 시가에 익절로 종료되고, 아니면 ${rest}`; }
+  if (o.status === "new") return `${md(o.entryDate)}에 저가가 0.5 가격 ${won(o.buy)}원에 닿아 이날부터 매수 가능합니다. ${md(addTD(lb(o), 5))}까지 ${won(o.tp)}원(+5%)이면 익절하고, ${rest} 그때까지 둘 다 없으면 ${md(addTD(lb(o), 5))} 종가에 정리합니다.`;
   if (o.status === "hold") return `${md(o.entryDate)}에 ${won(o.buy)}원에 사서 ${o.held}거래일째입니다. ${md(addTD(lb(o), 5 - o.held))}까지 ${won(o.tp)}원이면 익절하고, ${rest} 둘 다 없으면 ${md(addTD(lb(o), 5 - o.held))} 종가에 정리합니다. 지금 사면 가격이 규칙 매수가와 달라지니, ‘내가 샀어요’로 내 매수가를 넣으면 손절·익절 가격을 다시 계산해 드려요.`;
   if (o.status === "wait") {
     const drop = 1 - 1 / (1 + o.dist);
@@ -257,6 +261,7 @@ function evalHold(p) {
   if (r.l <= stop || (!leader && cl <= stop * 1.02)) return { ...e, kind: "stop", broke: r.l <= stop };
   if (leader && !added && r.l <= addPx) return { ...e, kind: "add", navg: (b1 + addPx) / 2 };
   if (held >= 1 && r.h >= tp) return { ...e, kind: "done" };
+  if (held === 0 && r.h >= tp) e.sameDay = true;
   return { ...e, kind: "hold" };
 }
 const met = (t, v, cls) => `<div><small>${t}</small><b${cls ? ` class="${cls}"` : ""}>${v}</b></div>`;
@@ -290,7 +295,7 @@ function renderHold() {
     const af = ADDOPEN.has(p.id) ? `<form class="addform" data-id="${p.id}"><span>추매</span><label>가격(원)<input name="ap" inputmode="numeric" value="${p.added ? (p.addPx2 || e.addPx) : e.addPx}"></label><label>수량(주)<input name="aq" inputmode="numeric" value="${p.added ? (p.addQty || "") : (p.qty || "")}" placeholder="${p.qty ? "" : "비워도 돼요"}"></label><button class="pbtn" type="submit">저장</button>${p.added ? `<button class="cp" type="button" data-act="unadd" data-id="${p.id}">추매 취소</button>` : ""}<button class="cp" type="button" data-act="addclose" data-id="${p.id}">닫기</button><p class="err" aria-live="polite"></p></form>` : "";
     if (e.kind === "miss" || e.kind === "pending") return `<div class="hrow">${head}${track(e)}<div class="hval"><b style="color:var(--faint)">–</b><small>${e.kind === "miss" ? "이 데이터에 없는 종목" : "데이터 올라오면 계산"}</small></div><div class="hbtn">${btn}${del}</div>${af}</div>`;
     const note = e.kind === "stop" ? '<small class="warn">손절</small>' : e.kind === "add" ? '<small class="warn" style="color:var(--add)">추매 차례</small>' : e.kind === "done" ? '<small style="color:var(--tp);font-weight:600">익절 도달</small>'
-      : `<small${e.held >= 4 ? ' class="warn"' : ""}>${e.held}/5일${e.held >= 5 ? " · 오늘 종가 정리" : e.held === 4 ? " · 내일 종가 정리" : ""}</small>`;
+      : `<small${e.held >= 4 ? ' class="warn"' : ""}>${e.held}/5일${e.held >= 5 ? " · 오늘 종가 정리" : e.held === 4 ? " · 내일 종가 정리" : ""}${e.sameDay ? " · 당일 +5% 넘음, 내일 시가 확인" : ""}</small>`;
     return `<div class="hrow">${head}${track(e)}<div class="hval"><b class="${e.g >= 0 ? "pos" : "neg"}">${sp(e.g)}</b>${note}</div><div class="hbtn">${btn}${del}</div>${af}</div>`;
   }).join("") : '<div class="empty">아직 넣은 종목이 없어요. 아래에서 산 종목을 추가해 주세요.</div>';
   document.title = (stops.length ? `(손절 ${stops.length}) ` : "") + "E규칙 종목 차트";
@@ -383,7 +388,7 @@ function alertText() {
     holds.forEach(e => {
       if (e.kind === "miss") return L.push(`- ${nt(e)}: 오늘 데이터에 없음`);
       if (e.kind === "pending") return L.push(`- ${nt(e)}: 매수일 이후 데이터 없음`);
-      const extra = e.held >= 5 ? " · 5거래일째, 오늘 종가 정리 대상" : e.held === 4 ? " · 내일이 5거래일째(종가 정리)" : "";
+      const extra = e.held >= 5 ? " · 5거래일째, 오늘 종가 정리 대상" : e.held === 4 ? " · 내일이 5거래일째(종가 정리)" : e.sameDay ? ` · 오늘 고가 ${won(e.r.h)}원이 익절가를 넘었어요. 규칙상 내일 시가가 익절가 이상이면 시가에 익절` : "";
       const lead = e.leader && !e.added ? ` · 추매가 ${won(e.addPx)}원${e.q1 ? `(${e.q1}주)` : ""}` : "";
       L.push(`- ${nt(e)} ${e.qty ? e.qty + "주 · " : ""}평균가 ${won(e.avg)} · 종가 ${won(e.cl)} (${sp(e.g)}) · 익절 ${won(e.tp)} · 손절 ${won(e.stop)}${lead} · 보유 ${e.held}/5일${extra}`);
     });
@@ -434,7 +439,7 @@ const PROMPT = `너는 한국 주식 단타 규칙(후보 E)을 계산해서 저
 - 매수 조건: 급등일 이후, 전날 종가가 그 전날보다 높고 전날 거래대금이 800억 이상인 날이 한 번이라도 나오면 열린다.
 - 매수: 조건이 열린 뒤 저가가 0.5 가격 = H − 0.5×(H − L) 이하로 내려오는 날 한 번 산다. 매수가 = min(시가, 0.5 가격). 급등 뒤 15거래일 안에 못 사면 끝.
 - 매수 뒤 (최대 5거래일):
-  · 익절: 매수 다음 날부터 고가가 평균가 +5%에 닿으면 정리.
+  · 익절: 매수 다음 날부터 고가가 평균가 +5%에 닿으면 정리. 매수한 날 고가가 +5%를 넘어도 그날은 익절로 치지 않아(일봉으로는 매수와 고가의 순서를 알 수 없어서). 그 종목은 보유 중 줄 끝에 "오늘 고가 ○원이 익절가를 넘었어요. 규칙상 내일 시가가 익절가 이상이면 시가에 익절"을 붙여.
   · 대장주: 저가가 매수가 −10%에 닿으면 같은 수량을 추매하고, 그 뒤 손절가는 새 평균가 −10%. 추매 전 손절가는 매수가×0.95×0.9.
   · 대장주가 아니면 매수가 −10%가 손절가.
   · 5거래일째까지 익절·손절이 없으면 그날 종가에 정리.
