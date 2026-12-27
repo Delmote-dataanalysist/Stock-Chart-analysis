@@ -100,6 +100,7 @@ details ul{margin:4px 0 8px;padding-left:18px;color:var(--sub);font-size:14px}
 .itemw{display:flex;align-items:center;gap:4px}.itemw .item{flex:1}
 .hb{flex:none;border:1px solid var(--line);background:var(--card);color:var(--sub);border-radius:999px;height:30px;padding:0 10px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;margin-right:6px}
 .hb[aria-pressed=true]{border-color:var(--buy);color:var(--buy);background:color-mix(in srgb,var(--buy) 12%,transparent)}
+.addbtn2{border-color:var(--add);color:var(--add)}
 #cpBuy[aria-pressed=true]{border-color:var(--buy);color:var(--buy)}
 .wide{grid-column:1/-1}
 .hhead{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -178,9 +179,10 @@ button:focus-visible,summary:focus-visible{outline:2px solid var(--ink);outline-
       <datalist id="hDl"></datalist>
       <details class="ai"><summary>내 AI로 매일 밤 알림 받기</summary>
         <ol>
-          <li>아래 프롬프트를 복사해 쓰는 AI(Claude 등)에 붙여 넣습니다.</li>
-          <li>산 종목이 바뀌면 위 ‘보유 목록 복사’를 눌러 AI 채팅에 붙여 넣습니다.</li>
-          <li>손절·추매·보유·내일 매수 후보 순서로 정리된 알림을 받습니다.</li>
+          <li>아래 ‘프롬프트 복사’를 누르고, Claude나 ChatGPT 새 대화에 붙여 넣어 보냅니다.</li>
+          <li>AI가 보유 종목을 물으면 위 ‘보유 목록 복사’ 내용을 붙여 넣습니다. 없으면 “없음”이라고 보내요.</li>
+          <li>AI가 평일 밤 10시 예약을 만들고, 그 뒤로 매일 손절·추매·보유·내일 매수 후보 순서로 알림을 보내 줍니다.</li>
+          <li>산 종목이 바뀌면 ‘보유 목록 복사’를 다시 눌러 같은 대화에 붙여 넣습니다.</li>
         </ol>
         <pre id="prompt"></pre>
         <button class="cp" id="cpPrompt">프롬프트 복사</button>

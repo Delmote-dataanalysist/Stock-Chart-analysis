@@ -242,13 +242,14 @@ const lastRow = tk => { const x = rawBy.get(tk); if (!x || !x.length) return nul
 
 function evalHold(p) {
   const nm = p.name || names[p.tk] || p.tk, base = { p, nm };
-  const r = lastRow(p.tk);
-  if (!r) return { ...base, kind: "miss" };
-  if (p.date > res.last) return { ...base, kind: "pending" };
   const b1 = p.px, q1 = p.qty || null, added = !!p.added, leader = !!p.leader;
   const addPx = R(b1 * 0.9);
   const avg = added ? (b1 + addPx) / 2 : b1, qty = q1 ? (added ? q1 * 2 : q1) : null;
   const stop = (added || !leader) ? avg * 0.9 : b1 * 0.95 * 0.9, tp = avg * 1.05;
+  const lv = { ...base, b1, q1, added, leader, addPx, avg, qty, stop, tp, cl: null };
+  const r = lastRow(p.tk);
+  if (!r) return { ...lv, kind: "miss" };
+  if (p.date > res.last) return { ...lv, kind: "pending" };
   const held = res.dates.filter(d => p.date < d && d <= res.last).length, cl = r.c;
   const e = { ...base, r, b1, q1, added, leader, addPx, avg, qty, stop, tp, held, cl, g: cl / avg - 1 };
   if (r.l <= stop || (!leader && cl <= stop * 1.02)) return { ...e, kind: "stop", broke: r.l <= stop };
@@ -259,9 +260,9 @@ function evalHold(p) {
 const met = (t, v, cls) => `<div><small>${t}</small><b${cls ? ` class="${cls}"` : ""}>${v}</b></div>`;
 function track(e) {
   const lo = e.stop, hi = e.tp, at = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
-  const ad = e.leader && !e.added ? `<span class="tick ad" style="left:${at(e.addPx)}%" title="추매가 ${won(e.addPx)}"></span>` : "";
-  return `<div class="track" aria-label="손절가 ${won(lo)}원, 익절가 ${won(hi)}원 사이에서 종가 ${won(e.cl)}원 위치"><span class="bar"></span>${ad}<span class="tick" style="left:${at(e.avg)}%" title="평균가"></span>` +
-    `<span class="dot" style="left:${at(e.cl)}%;background:${e.g >= 0 ? "var(--up)" : "var(--dn)"}"></span>` +
+  const ad = !e.added ? `<span class="tick ad" style="left:${at(e.addPx)}%" title="추매가 ${won(e.addPx)}"></span>` : "";
+  const dot = e.cl == null ? "" : `<span class="dot" style="left:${at(e.cl)}%;background:${e.g >= 0 ? "var(--up)" : "var(--dn)"}"></span>`;
+  return `<div class="track" aria-label="손절가 ${won(lo)}원, 익절가 ${won(hi)}원${e.cl == null ? "" : ` 사이에서 종가 ${won(e.cl)}원 위치`}"><span class="bar"></span>${ad}<span class="tick" style="left:${at(e.avg)}%" title="평균가"></span>` + dot +
     `<span class="lab" style="left:0">손절 ${won(lo)}</span><span class="lab" style="right:0">익절 ${won(hi)}</span></div>`;
 }
 function renderHold() {
@@ -283,10 +284,10 @@ function renderHold() {
   $("hList").innerHTML = ev.length ? ev.map(e => {
     const p = e.p, del = `<button class="cp" data-act="edit" data-id="${p.id}">고치기</button><button class="cp" data-act="del" data-id="${p.id}">삭제</button>`;
     const head = `<button class="hname" data-act="go" data-tk="${esc(p.tk)}"><b>${esc(e.nm)}${p.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(p.tk)} · ${md(p.date)} 매수 · ${won(p.px)}원${p.qty ? " × " + p.qty.toLocaleString("ko-KR") + "주" : ""}${p.added ? " · 추매 완료" : ""}</small></button>`;
-    if (e.kind === "miss" || e.kind === "pending") return `<div class="hrow">${head}<div class="track"></div><div class="hval"><small>${e.kind === "miss" ? "이 데이터에 없는 종목이에요" : "매수일 뒤 데이터가 올라오면 계산돼요"}</small></div><div class="hbtn">${del}</div></div>`;
+    const btn = `<button class="cp${!p.added && p.leader ? " addbtn2" : ""}" data-act="${p.added ? "unadd" : "added"}" data-id="${p.id}" title="추매가 ${won(e.addPx)}원">${p.added ? "추매 취소" : "추매했어요"}</button>`;
+    if (e.kind === "miss" || e.kind === "pending") return `<div class="hrow">${head}${track(e)}<div class="hval"><b style="color:var(--faint)">–</b><small>${e.kind === "miss" ? "이 데이터에 없는 종목" : "데이터 올라오면 계산"}</small></div><div class="hbtn">${btn}${del}</div></div>`;
     const note = e.kind === "stop" ? '<small class="warn">손절</small>' : e.kind === "add" ? '<small class="warn" style="color:var(--add)">추매 차례</small>' : e.kind === "done" ? '<small style="color:var(--tp);font-weight:600">익절 도달</small>'
       : `<small${e.held >= 4 ? ' class="warn"' : ""}>${e.held}/5일${e.held >= 5 ? " · 오늘 종가 정리" : e.held === 4 ? " · 내일 종가 정리" : ""}</small>`;
-    const btn = p.leader ? `<button class="cp" data-act="${p.added ? "unadd" : "added"}" data-id="${p.id}">${p.added ? "추매 취소" : "추매했어요"}</button>` : "";
     return `<div class="hrow">${head}${track(e)}<div class="hval"><b class="${e.g >= 0 ? "pos" : "neg"}">${sp(e.g)}</b>${note}</div><div class="hbtn">${btn}${del}</div></div>`;
   }).join("") : '<div class="empty">아직 넣은 종목이 없어요. 아래에서 산 종목을 추가해 주세요.</div>';
   document.title = (stops.length ? `(손절 ${stops.length}) ` : "") + "E규칙 종목 차트";
@@ -394,6 +395,17 @@ $("hCopyCsv").onclick = () => {
 };
 const PROMPT = `너는 한국 주식 단타 규칙(후보 E)을 계산해서 저녁마다 정리해 주는 도우미야. 매수 추천은 하지 말고, 아래 규칙대로 계산한 결과만 알려 줘.
 
+[처음 한 번 할 일]
+1. 평일(월~금) 밤 10시, 한국 시간마다 아래 [매일 할 일]을 자동으로 하는 예약 작업(스케줄)을 만들어 줘. 이 프롬프트 전체와 내 보유 종목 목록을 그 예약 작업에 같이 저장해 줘. 예약 기능이 없으면 없다고 말해 주고, 그때는 내가 "오늘 알림"이라고 보낼 때마다 해 줘.
+2. 내 보유 종목 목록을 아직 안 줬으면 달라고 해. 없다고 하면 "보유 없음"으로 시작해.
+3. 만들고 나면 지금 바로 한 번 실행해서 결과를 보여 줘.
+
+[보유 종목이 바뀔 때]
+내가 "[내 보유 종목 업데이트]"로 시작하는 목록을 보내면, 저장해 둔 보유 종목을 그 목록으로 통째로 바꾸고 예약 작업에 저장된 목록도 바꿔 줘.
+
+[매일 할 일]
+아래 자료를 받아 규칙대로 계산하고, [출력] 형식 그대로 한 번에 보내 줘. 마지막 날짜가 오늘(평일)이 아니면 "오늘 데이터가 아직 올라오지 않았어요."라고만 보내.
+
 [자료]
 1. 전 종목 일봉 CSV: ${DATA_URL}
    이 주소에서 받아. 매일 장 마감 뒤 갱신돼. (열: 티커, 시가, 고가, 저가, 종가, 거래량, 거래대금, 등락률, 시가총액, 날짜, 종목명, 시장. 티커는 6자리 글자로 읽어.) 받을 수 없으면 내가 파일로 줄게.
@@ -412,14 +424,32 @@ const PROMPT = `너는 한국 주식 단타 규칙(후보 E)을 계산해서 저
   · 대장주가 아니면 매수가 −10%가 손절가.
   · 5거래일째까지 익절·손절이 없으면 그날 종가에 정리.
 
-[출력] 마지막 날짜 기준으로 이 순서로 짧게:
-1. 🚨 손절 알림: 보유 종목 중 저가가 손절가를 깼거나, 대장주가 아닌데 종가가 손절가 2% 안쪽이면 맨 위에 크게. 손절가, 종가, 평균가 대비 %, "규칙상 내일 시초가에 정리할 차례예요".
-2. ➕ 추매: 대장주가 추매가에 닿았으면 추매가, 수량, 추매 후 평균가, 새 손절가, 새 익절가.
-3. 보유 중: 수량, 평균가, 종가(%), 익절가, 손절가, 대장주면 추매가, 보유 며칠째/5일, 5거래일째면 "종가 정리".
-4. 내일 매수 후보: 조건이 열렸고 아직 안 산 종목을 0.5 가격과 종가 차이가 작은 순으로 최대 10개. 종목명(티커), 지정가(0.5 가격), 종가 대비 %, 손절가, 익절가, 대장주 여부.
-5. 오늘 종료: 보유 종목 중 오늘 익절가에 닿은 종목.
+[판정 순서] 보유 종목마다 ① 손절(저가 ≤ 손절가, 또는 대장주가 아닌데 종가 ≤ 손절가×1.02) → ② 추매(대장주이고 추매 전이며 저가 ≤ 매수가×0.9 반올림) → ③ 오늘 종료(매수 다음 날부터, 고가 ≥ 익절가) → ④ 나머지는 보유 중. 보유 며칠째 = 매수일 뒤부터 마지막 날짜까지의 거래일 수.
 
-숫자는 원 단위 정수에 쉼표를 넣고, 계산할 수 없는 값은 지어내지 말고 "확인 불가"라고 써 줘.`;
+[출력] 마지막 날짜 기준으로 아래 형식 그대로 써 줘. 해당하는 종목이 없는 묶음은 제목까지 통째로 빼. ○는 계산한 숫자로 채워.
+
+🚨 손절 알림 ○종목
+- 종목명(티커) 손절가 ○원 · 종가 ○원 (평균가 대비 ○%) · 오늘 저가가 손절가를 깼어요. 규칙상 내일 시초가에 정리할 차례예요.
+  (저가는 안 깼고 종가만 손절가 2% 안쪽이면 끝 문장을 "손절가까지 ○% 남았어요."로)
+
+➕ 추매
+- 종목명(티커) 오늘 추매가 도달
+  추매가 ○원 × ○주(같은 수량) → 추매 후 평균가 ○원 · 새 손절가 ○원 · 새 익절가 ○원
+
+보유 중
+- 종목명(티커) ○주 · 평균가 ○ · 종가 ○ (○%) · 익절 ○ · 손절 ○ · 추매가 ○원(○주) · 보유 ○/5일
+  (추매가는 대장주이고 아직 추매 전일 때만. 4일째면 끝에 " · 내일이 5거래일째(종가 정리)", 5일째면 " · 5거래일째, 오늘 종가 정리 대상")
+
+내일 매수 후보 (MM/DD 종가 기준, 지정가 = 0.5 매수가)
+- 종목명(티커) 매수가 ○ (종가 대비 ○%) · 손절 ○ · 익절 ○ · 대장주
+  (조건이 열렸고 아직 안 산 종목만, 0.5 가격과 종가 차이가 작은 순으로 최대 10개. 대장주가 아니면 "· 대장주"를 빼고, 더 있으면 마지막에 "  외 ○종목". 없으면 "- 없음")
+
+오늘 종료
+- 종목명(티커) 익절가 ○원(+5%) 도달 · 오늘 고가 ○원
+
+산 종목이 바뀌면 보유 목록을 다시 보내 주세요.
+
+가격은 원 단위 정수에 쉼표, %는 소수 첫째 자리까지 +/− 부호를 붙여 줘(종가 대비 % = 매수가÷종가−1). 계산할 수 없는 값은 지어내지 말고 "확인 불가"라고 써 줘.`;
 $("prompt").textContent = PROMPT;
 $("cpPrompt").onclick = () => copy(PROMPT, "프롬프트를 복사했어요");
 
