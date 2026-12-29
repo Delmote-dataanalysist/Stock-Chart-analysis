@@ -60,6 +60,7 @@ function useCSV(text) {
   for (const r of p.rows) { if (!byDate.has(r.d)) byDate.set(r.d, []); byDate.get(r.d).push(r); }
   const keepDates = [...byDate.keys()].sort().slice(-33);
   const rows = keepDates.flatMap(d => byDate.get(d));
+  BASE = { rows, names: { ...p.names }, markets: { ...(p.markets || {}) } };
   const nm = names; compute2(rows, keepDates.length); names = nm;
   fillDatalist(); renderHold();
 }
@@ -90,14 +91,47 @@ function compute2(rows, nDays) {
   }
 })();
 
-// 내 컴퓨터의 CSV로 미리 보기 (어디에도 올라가지 않음)
+// 하루치 추가: 지금 데이터에 새 날짜를 더하고(같은 날짜는 새 파일로 바꿈), 합친 latest.csv를 내려받게 한다
+let BASE = null;
+const CSV_HEAD = ["티커", "시가", "고가", "저가", "종가", "거래량", "거래대금", "등락률", "시가총액", "날짜", "시장", "종목명"];
+function mergeDay(text) {
+  const p = ERule.parseCSV(text);
+  if (!p.rows.length) throw new Error("파일에 종목 데이터가 없어요.");
+  const newDates = [...new Set(p.rows.map(r => r.d))].sort();
+  const old = BASE ? BASE.rows : [];
+  const oldLast = old.reduce((m, r) => (r.d > m ? r.d : m), "");
+  const nd = new Set(newDates);
+  const all = old.filter(r => !nd.has(r.d)).concat(p.rows);
+  const byDate = new Map(); for (const r of all) { if (!byDate.has(r.d)) byDate.set(r.d, []); byDate.get(r.d).push(r); }
+  const keep = [...byDate.keys()].sort().slice(-33);
+  const rows = keep.flatMap(d => byDate.get(d));
+  const nm = { ...(BASE ? BASE.names : {}), ...p.names }, mk = { ...(BASE ? BASE.markets : {}), ...(p.markets || {}) };
+  const csv = "\ufeff" + CSV_HEAD.join(",") + "\n" + rows.map(r => [r.tk, r.o, r.h, r.l, r.c, r.v, r.amt, r.r, r.cap, r.d, mk[r.tk] || "", /[",]/.test(nm[r.tk] || "") ? '"' + nm[r.tk].replace(/"/g, '""') + '"' : (nm[r.tk] || "")].join(",")).join("\n") + "\n";
+  return { csv, newDates, added: newDates.filter(d => d > oldLast), replaced: newDates.filter(d => d <= oldLast && old.some(r => r.d === d)), last: keep[keep.length - 1], n: keep.length };
+}
+let MERGED = null;
 $("file").addEventListener("change", e => {
   const file = e.target.files[0]; e.target.value = "";
   if (!file) return;
-  $("msg").textContent = file.name + " 미리 보는 중 (이 화면에서만 보입니다)";
+  $("msg").textContent = file.name + " 읽는 중…";
   const fr = new FileReader();
-  fr.onload = () => { try { firstPick = true; useCSV(fr.result); } catch (err) { $("msg").textContent = err.message; } };
+  fr.onload = () => {
+    try {
+      const m = mergeDay(fr.result); MERGED = m;
+      firstPick = true; useCSV(m.csv);
+      const what = m.added.length ? m.added.map(md).join(", ") + " 데이터를 더했어요" : m.replaced.length ? m.replaced.map(md).join(", ") + " 데이터를 새 파일로 바꿨어요" : "새로 더할 날짜가 없었어요";
+      $("msg").innerHTML = `${esc(what)} (${md(m.last)}까지 ${m.n}거래일). 지금은 이 화면에서만 보여요. 모두에게 보이게 하려면 <button class="cp" id="dlMerged" type="button">합친 latest.csv 받기</button>를 눌러 data 폴더에 올려 주세요.`;
+    } catch (err) { $("msg").textContent = "파일을 읽지 못했어요: " + err.message; }
+  };
   fr.readAsText(file, "utf-8");
+});
+$("msg").addEventListener("click", e => {
+  if (!e.target.closest("#dlMerged") || !MERGED) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([MERGED.csv], { type: "text/csv;charset=utf-8" }));
+  a.download = "latest.csv"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast("latest.csv를 내려받았어요. data 폴더에 덮어 올려 주세요");
 });
 
 // ---------- 목록 ----------
@@ -121,10 +155,11 @@ function item(o) {
   else { const g = o.close / o.avg - 1; v = `<b class="${g >= 0 ? "pos" : "neg"}">${pct(g)}</b><small>${md(o.entryDate)} 매수 · ${o.held}/5일</small>`; }
   const can = o.status === "new" || o.status === "hold" || o.status === "wait", on = typeof HOLD !== "undefined" && HOLD.some(h => h.tk === o.tk);
   const hb = can || on ? `<button class="hb" data-hold="${esc(o.tk)}" aria-pressed="${on}" aria-label="${esc(n || o.tk)} ${on ? "보유 해제" : "보유로 표시"}">${on ? "✓ 보유" : "+ 보유"}</button>` : "";
-  return `<div class="itemw"><button class="item${o.tk === sel ? " sel" : ""}" data-tk="${esc(o.tk)}">${av(o)}<span class="nm"><b>${esc(n || o.tk)}${o.leader ? '<span class="ld">대장</span>' : ""}</b><small>${esc(mk(o.tk))}${n ? esc(o.tk) + " · " : ""}<span style="white-space:nowrap">종가 ${won(o.close)}</span></small></span><span class="val">${v}</span></button>${hb}</div>`;
+  return `<div class="itemw"><button class="item${o.tk === sel ? " sel" : ""}" data-tk="${esc(o.tk)}">${av(o)}<span class="nm"><b>${esc(n || o.tk)}${o.leader ? '<span class="ld">대장</span>' : ""}${(() => { const k = verdict(o).k; return `<span class="vk ${k}">${{ go: "진입 가능", late: "진입 늦음", no: "아직 아님", end: "끝남" }[k]}</span>`; })()}${window.eBadge ? eBadge(o) : ""}</b><small>${esc(mk(o.tk))}${n ? esc(o.tk) + " · " : ""}<span style="white-space:nowrap">종가 ${won(o.close)}</span></small></span><span class="val">${v}</span></button>${hb}</div>`;
 }
 function render(userPick) {
   if (!res) return;
+  if (typeof MS !== "undefined" && MS.m !== "E") return renderM(userPick);
   $("tabs").innerHTML = TABS.map(([k, t]) =>
     `<button role="tab" data-tab="${k}" aria-selected="${F.tab === k}">${t}<i>${counts[k] || 0}</i></button>`).join("");
   $("leader").setAttribute("aria-pressed", F.leader); $("near").setAttribute("aria-pressed", F.near);
@@ -135,7 +170,7 @@ function render(userPick) {
   let arr;
   if (q) arr = res.list.filter(o => hit(o.tk)).sort((a, b) => order[a.status] - order[b.status] || Math.abs(a.dist) - Math.abs(b.dist));
   else arr = res.list.filter(o => inTab(o) && (!F.leader || o.leader) && (!F.near || Math.abs(o.dist) <= 0.05))
-    .sort((a, b) => a.status === "exit" && b.status === "exit" ? (a.exitDate < b.exitDate ? 1 : -1) : Math.abs(a.dist) - Math.abs(b.dist));
+    .sort((a, b) => a.status === "exit" && b.status === "exit" ? (a.exitDate < b.exitDate ? 1 : -1) : (window.eStar ? eStar(b) - eStar(a) : 0) || Math.abs(a.dist) - Math.abs(b.dist));
   $("tabs").style.opacity = q ? ".45" : "";
   let html = arr.map(o => q ? item(o).replace('<span class="val">', `<span class="val"><span class="chip c-${o.status}" style="font-size:11px">${ST[o.status]}</span>`) : item(o)).join("");
   if (q) {
@@ -155,6 +190,7 @@ const fibLabel = () => $("fibmore").textContent = F.fib ? "피보나치 선 줄�
 
 // ---------- 선택 종목 ----------
 function show(tk, scroll) {
+  if (typeof MS !== "undefined" && MS.m !== "E") return showM(tk, scroll);
   cur = res && res.list.find(o => o.tk === tk);
   if (!cur) { $("view").hidden = true; return; }
   sel = tk; $("view").hidden = false;
@@ -168,6 +204,7 @@ function show(tk, scroll) {
   $("vchg").textContent = chg ? `${chg > 0 ? "▲" : "▼"} ${won(Math.abs(x[n].c - x[n - 1].c))} (${pct(chg)})` : "보합 (0.00%)";
   $("vm").textContent = `${mk(o.tk)}${o.leader ? "대장주" : "일반"} · 시가총액 ${Math.round(o.cap / 1e8).toLocaleString("ko-KR")}억 · ${md(o.surgeDate)} ${pct(o.surgeRate / 100)} 급등`;
   $("say").textContent = explain(o);
+  { const v = verdict(o), el = $("vd"); el.className = "verdict " + v.k; el.dataset.ic = v.ic; el.innerHTML = `<div><b>${esc(v.t)}</b><span>${esc(v.s)}</span></div>`; }
   const rows = [["매수가 (0.5)", won(o.buy) + "원", "var(--buy)"], ["익절가 +5%", won(o.tp) + "원", "var(--tp)"]];
   if (o.leader) rows.push(["추매가 −10%", o.addDone ? "완료" : won(o.add) + "원", "var(--add)"]);
   rows.push(["손절가", won(o.stop) + "원", "var(--stop)"], ["고점 H", won(o.H) + "원", "var(--fib)"], ["저점 L", won(o.L) + "원", "var(--fib)"]);
@@ -179,10 +216,31 @@ function show(tk, scroll) {
   if (o.status === "exit") rows.push(["종료일", `${md(o.exitDate)} ${o.exitReason}`, "var(--stop)"]);
   if (o.status === "exit" && o.ret != null) rows.push(["결과", `${won(o.exitPx)}원 정리 (${pct(o.ret)})`, o.ret >= 0 ? "var(--up)" : "var(--dn)"]);
   $("info").innerHTML = rows.map(([t, v, c]) => `<div style="--c:${c}"><span>${t}</span><b>${v}</b></div>`).join("");
+  if (window.afterShowE) afterShowE(o);
   fibLabel(); draw(); if (typeof syncBuyBtn === "function") syncBuyBtn();
   if (scroll && innerWidth <= 960) $("view").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 function sameTP(o) { const r = o.bars && o.bars[o.entryIdx]; return !!(o.status === "new" && r && r.h >= o.tp); }
+function verdict(o) {
+  const won0 = v => won(v) + "원", dl = o.daysLeft != null ? md(addTD(lb(o), o.daysLeft)) : "";
+  const gap = o.close / o.buy - 1;
+  const why = { "익절": "익절가에 닿아", "손절": "손절가에 닿아", "5일 만기": "5거래일이 지나", "진입 기간 만료": "진입 기한이 지나", "조건 미충족 만료": "매수 조건이 열리지 않은 채 기한이 지나" }[o.exitReason] || o.exitReason + "(으)로";
+  if (o.status === "exit") return { k: "end", ic: "×", t: "끝난 종목이에요. 새로 들어가지 마세요.", s: `${md(o.exitDate)}에 ${why} 이 기회는 끝났어요.` };
+  if (o.status === "watch") return { k: "no", ic: "…", t: "아직 들어갈 때가 아니에요.", s: `급등 뒤 거래대금 800억 이상으로 오른 날이 먼저 나와야 매수 조건이 열려요. ${dl}까지 기다려 보고, 그 안에 안 열리면 끝나요.` };
+  if (o.status === "wait") return gap <= 0
+    ? { k: "go", ic: "✓", t: `들어가도 돼요. 내일 ${won0(o.buy)}에 지정가로 사요.`, s: `종가가 이미 매수가 아래라 내일 장에서 이 가격에 살 수 있어요. ${dl}까지 유효해요.` }
+    : { k: "go", ic: "✓", t: `들어가도 돼요. ${won0(o.buy)}에 지정가를 걸어 두세요.`, s: `지금보다 ${(gap / (1 + gap) * 100).toFixed(1)}% 더 내려와야 체결돼요. ${dl}까지 유효하고, 그 전에 고점을 새로 쓰면 매수가도 올라가요.` };
+  // new / hold: 규칙상 이미 매수가 일어난 종목
+  if (sameTP(o)) return { k: "late", ic: "!", t: "늦었어요. 새로 들어가지 마세요.", s: `매수가 ${won0(o.buy)}에 닿은 날 바로 익절가 ${won(o.tp)}원을 넘었어요. 이미 산 사람은 다음 날 시가가 ${won0(o.tp)} 이상이면 익절이에요.` };
+  const end = md(addTD(lb(o), 5 - o.held));
+  if (o.close >= o.tp) return { k: "late", ic: "!", t: "늦었어요. 새로 들어가지 마세요.", s: `종가가 이미 익절가 ${won0(o.tp)} 위예요. 이미 산 사람은 익절 차례예요.` };
+  if (o.close <= o.stop * 1.03) return { k: "late", ic: "!", t: "조심하세요. 손절가에 가까워요.", s: `종가가 손절가 ${won0(o.stop)} 바로 위예요. 새로 들어가기보다 지켜보는 게 나아요.` };
+  if (gap <= 0.02) {
+    const where = gap < -0.02 ? `지금 가격이 매수가보다 ${(-gap * 100).toFixed(1)}% 낮아요` : "지금 가격이 매수가와 거의 같아요";
+    return { k: "go", ic: "✓", t: `들어가도 돼요. ${won0(o.buy)} 이하에서 사요.`, s: `${md(o.entryDate)}에 매수가 시작됐고 ${where}. 익절 ${won0(o.tp)}, 손절 ${won0(o.stop)}, ${end} 종가에 정리해요.` };
+  }
+  return { k: "late", ic: "!", t: `지금 가격에는 늦었어요. ${won0(o.buy)}까지 내려오면 들어가요.`, s: `규칙 매수가보다 ${(gap * 100).toFixed(1)}% 위라, 지금 사면 익절까지 남은 폭이 작아요. ${end} 종가까지만 유효해요.` };
+}
 function explain(o) {
   const rest = o.leader
     ? (o.addDone ? `이미 한 번 더 샀고, ${won(o.stop)}원이면 손절합니다.` : `${won(o.add)}원(−10%)이면 같은 금액을 더 사고 ${won(o.stop)}원에서 손절합니다.`)
@@ -532,9 +590,9 @@ function drawWeekly() {
   const MAS = [[20, "var(--add)"], [60, "var(--acc)"], [120, "var(--tp)"]].map(([n, c]) => ({ n, c, v: ma(n) })).filter(m => m.v.some(v => v != null));
   const y52 = all.slice(-52), hi52 = Math.max(...y52.map(b => b.h)), lo52 = Math.min(...y52.map(b => b.l));
   const lines = [{ v: hi52, t: "52주 최고", c: "var(--fib)", dash: "2 4" }, { v: lo52, t: "52주 최저", c: "var(--fib)", dash: "2 4" },
-    { v: o.buy, t: "매수", c: "var(--buy)", pill: true, w: 1.6 }];
-  if (o.leader && !o.addDone) lines.push({ v: o.add, t: "추매", c: "var(--add)", pill: true, dash: "5 4" });
-  lines.push({ v: o.stop, t: "손절", c: "var(--stop)", pill: true, dash: "5 4" }, { v: o.tp, t: "익절", c: "var(--tp)", pill: true, dash: "5 4" });
+    { v: o.buy, t: (o.lb && o.lb.buy) || "매수", c: "var(--buy)", pill: true, w: 1.6 }];
+  if (o.leader && !o.addDone) lines.push({ v: o.add, t: (o.lb && o.lb.add) || "추매", c: "var(--add)", pill: true, dash: "5 4" });
+  lines.push({ v: o.stop, t: (o.lb && o.lb.stop) || "손절", c: "var(--stop)", pill: true, dash: "5 4" }, { v: o.tp, t: (o.lb && o.lb.tp) || "익절", c: "var(--tp)", pill: true, dash: "5 4" });
   const maVis = MAS.flatMap(m => m.v.slice(from).filter(v => v != null));
   let lo = Math.min(...bars.map(b => b.l), ...lines.map(l => l.v), ...maVis), hi = Math.max(...bars.map(b => b.h), ...lines.map(l => l.v), ...maVis);
   const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
@@ -549,7 +607,7 @@ function drawWeekly() {
     s += `<line x1="${cx}" x2="${cx}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}" stroke-width="1.1"/>`;
     s += `<rect x="${cx - cw / 2}" y="${Y(Math.max(b.o, b.c))}" width="${cw}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" rx="1" fill="${col}"/>`;
     s += `<rect x="${cx - cw / 2}" y="${VY(b.amt)}" width="${cw}" height="${volTop + volH - VY(b.amt)}" rx="1" fill="var(--fib)" opacity=".4"/>`;
-    if (b.d === mondayOf(o.surgeDate)) s += flag(cx, Y(b.h) - 6, "급등", "var(--ink)", true);
+    if (b.d === mondayOf(o.surgeDate)) s += flag(cx, Y(b.h) - 6, o.flagT || "급등", "var(--ink)", true);
   });
   MAS.forEach(m => {
     const pts = m.v.slice(from).map((v, j) => v == null ? null : `${X(j).toFixed(1)},${Y(v).toFixed(1)}`).filter(Boolean).join(" ");
@@ -582,17 +640,17 @@ const svg = $("chart");
 let geo = null;
 function draw() {
   const o = cur; if (!o) return;
-  document.querySelectorAll("#tf button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tf === F.tf));
-  if (F.tf === "w") return drawWeekly();
+  document.querySelectorAll("#tf button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tf === (o.wkOnly ? "w" : F.tf)));
+  if (F.tf === "w" || o.wkOnly) return drawWeekly();
   const W = svg.clientWidth || 600, Hh = svg.clientHeight || 420;
   const x = o.bars, n = x.length - 1, from = Math.max(0, o.i - 12), bars = x.slice(from);
   const lab = innerWidth < 600 ? 84 : 104, pl = 2, pt = 22;
   const priceH = Math.round(Hh * 0.76), volTop = priceH + 18, volH = Hh - volTop - 24, pw = W - pl - lab;
   const lines = [{ v: o.H, t: "고점", c: "var(--fib)", dash: "2 4" }, { v: o.L, t: "저점", c: "var(--fib)", dash: "2 4" }];
   if (F.fib) [[o.f382, "0.382"], [o.f618, "0.618"], [o.f786, "0.786"]].forEach(([v, t]) => lines.push({ v, t, c: "var(--fib)", dash: "4 4" }));
-  lines.push({ v: o.buy, t: "매수", c: "var(--buy)", pill: true, w: 1.6 });
-  if (o.leader && !o.addDone) lines.push({ v: o.add, t: "추매", c: "var(--add)", pill: true, dash: "5 4" });
-  lines.push({ v: o.stop, t: "손절", c: "var(--stop)", pill: true, dash: "5 4" }, { v: o.tp, t: "익절", c: "var(--tp)", pill: true, dash: "5 4" });
+  lines.push({ v: o.buy, t: (o.lb && o.lb.buy) || "매수", c: "var(--buy)", pill: true, w: 1.6 });
+  if (o.leader && !o.addDone) lines.push({ v: o.add, t: (o.lb && o.lb.add) || "추매", c: "var(--add)", pill: true, dash: "5 4" });
+  lines.push({ v: o.stop, t: (o.lb && o.lb.stop) || "손절", c: "var(--stop)", pill: true, dash: "5 4" }, { v: o.tp, t: (o.lb && o.lb.tp) || "익절", c: "var(--tp)", pill: true, dash: "5 4" });
   let lo = Math.min(...bars.map(b => b.l), ...lines.map(l => l.v)), hi = Math.max(...bars.map(b => b.h), ...lines.map(l => l.v));
   const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
   const Y = v => pt + (hi - v) / (hi - lo) * (priceH - pt);
@@ -664,4 +722,338 @@ const ro = new ResizeObserver(() => draw()); ro.observe(svg);
 
 const hot = window.claude && window.claude.hot;
 if (hot) { hot.snapshot(() => ({ sel })); hot.ready(d => { if (d && d.sel) sel = d.sel; }); }
+
+// 매매법 고르기: E규칙 · 피보나치 · 삼각수렴 되돌림 · 로또봉
+// data/signals.json(GitHub Actions가 매일 만듦)을 읽어 매매법마다 오늘 장세, 후보, 종목별 조건 신호를 보여 준다.
+const MS = { m: "E", sig: null, err: "", tab: { F: "open", T: "wait", A: "sig" }, list: [] };
+try { const s = JSON.parse(localStorage.getItem("eMeth1") || "{}"); if (s.m) MS.m = s.m; if (s.tab) Object.assign(MS.tab, s.tab); } catch (e) {}
+const msSave = () => { try { localStorage.setItem("eMeth1", JSON.stringify({ m: MS.m, tab: MS.tab })); } catch (e) {} };
+const won0 = v => won(v) + "원", p1 = v => (v >= 0 ? "+" : "−") + Math.abs(v * 100).toFixed(1) + "%";
+const fmtWon = v => Math.round(v).toLocaleString("ko-KR") + "원";
+
+// ---------- 매매법 정보 (숫자는 백테스트 엑셀 그대로: 2022~24 규칙 찾은 기간 / 2025~26 확인 기간) ----------
+const METH = {
+  E: {
+    name: "E규칙", sub: "급등 뒤 0.5 되돌림 · 5일 단타", key: "후보 E", tf: "일봉",
+    eyebrow: "후보 E 규칙 · 피보나치 0.5 되돌림 매수",
+    hero: "급등한 종목이 고점과 저점 사이 0.5까지 내려오면 사서 5일 안에 정리하는 규칙입니다.",
+    stats: { a: [2248, 0.631, 0.009, 779652], b: [1229, 0.635, 0.012, 2621753] },
+    how: ["하루 15% 넘게 오른 종목이 같은 날 2개 이상, 상한가가 1개 이상인 날의 급등만 봐요. 시가총액 800억~2조 종목만요.",
+      "급등 뒤 거래대금 800억 넘게 오른 날이 나오면 매수 조건이 열려요.",
+      "그 뒤 15거래일 안에 고점과 급등 전 10일 저점 사이 0.5 가격까지 내려오면 한 번 사요."],
+    sell: ["매수가 +5%면 익절해요. 산 날은 빼고 다음 날부터 봐요.",
+      "−10%면 손절해요. 대장주(그날 급등 종목 중 시총 상위 5개)는 −10%에서 같은 금액을 더 사고, 새 평단 −10%에서 손절해요.",
+      "둘 다 없으면 5거래일째 종가에 정리해요."],
+    strong: [["매수 전 5일 시장이 내렸을 때", "승률 66%·65%", "오른 뒤엔 60%·63%"],
+      ["지수가 20일선 아래일 때", "승률 64%·68%", "위면 62%·62%"],
+      ["코스피 종목 + 코스피가 20일선 아래", "승률 66%·76%", "확인 기간에 특히 좋았어요"],
+      ["대장주", "승률 67%·70%", "일반 종목은 59%·59%"]],
+    when: ["사고 나서 시장이 오르면 승률 69%·68%, 내리면 59%·58%예요. 미리 알 수는 없지만, 시장이 꺾이는 날엔 익절·손절을 더 빨리 챙기세요."],
+    avoid: ["미국 FOMC 결과가 나온 다음 날 새로 사는 것", "직전 5일 시장이 3% 넘게 오른 뒤", "매수 전날 십자캔들이 나온 종목(승률 60%·59%로 조금 낮았어요)", "0.5 대신 0.618에서 사는 것(더 나빴어요)"],
+  },
+  F: {
+    name: "피보나치", sub: "0.5·0.618 나눠 사기 · 장에 따라 원본/개선판", key: "피보나치", tf: "일봉",
+    eyebrow: "피보나치 눌림목 · 0.5와 0.618에 나눠 사기",
+    hero: "E와 같은 급등을 보고, 0.5와 0.618에 절반씩 나눠 사요. 지수가 60일 평균 위면 원본, 아래면 개선판을 써요.",
+    stats: { a: [1680, 0.621, 0.020, 2041842], b: [1084, 0.636, 0.023, 1492560] },
+    how: ["급등 조건은 E규칙과 같아요(같은 날 급등 2개+, 상한가 1개+, 시총 800억~2조, 거래대금 800억 상승일).",
+      "0.5 가격에 절반, 0.618 가격에 나머지 절반을 지정가로 걸어요.",
+      "지수(전 종목 시총 기준)가 60일 평균 위면 원본, 아래면 개선판을 써요. 개선판은 직전 5일 시장(종목 평균)이 −0.6% 이하로 내렸을 때만 사요."],
+    sell: ["원본: 평단 +10%면 익절, 종가가 0.786 가격 아래면 그날 종가에 정리, 최대 20거래일.",
+      "개선판: 평단 +7%면 익절, 종가가 0.786 아래면 정리, 최대 5거래일.",
+      "0.382 회복에서 팔면 승률은 68%·69%로 오르지만 거래당 수익은 비슷해서 원래대로 둬요."],
+    strong: [["지수가 20일선 아래일 때(원본)", "승률 64%·74%", "위면 56%·62%"],
+      ["매수 전 5일 시장이 내렸을 때(원본)", "승률 59%·70%", "오른 뒤엔 57%·60%"],
+      ["조건 ①~④가 많이 맞을수록", "62%→77%", "넷 다 맞으면 77%·75%"]],
+    when: ["종가가 0.5 라인보다 4.8% 넘게 위에 있다가 내려와 사는 경우가 더 좋았어요(승률 68%·65%).",
+      "급등 뒤 5일 넘게 쉬었다가 내려와 사면 조금 더 좋았어요(65%·67%)."],
+    avoid: ["이미 0.618 아래로 마감한 뒤 사는 것(승률 42%·47%로 크게 낮아요)", "이미 샀는데 0.618 아래 마감이 나온 경우 그 뒤 승률 33%·37%", "매수 전날 십자캔들(59%·58%)"],
+    steps: [["피보나치 전체", 0.621, 0.636], ["+ ① 급등 폭 57% 넘음", 0.684, 0.689], ["+ ② 급등 전 20일 외국인 순매수", 0.714, 0.707], ["+ ③ 급등일 상한가", 0.746, 0.734], ["+ ④ 되돌림 때 외국인·기관이 함께 사지 않음", 0.773, 0.752]],
+  },
+  T: {
+    name: "삼각수렴 되돌림", sub: "주봉 · 삼각형 돌파 뒤 눌림", key: "삼각수렴 되돌림", tf: "주봉", wk: true,
+    eyebrow: "주봉 삼각수렴 돌파 · 돌파 주 저가 되돌림 매수",
+    hero: "주봉에서 삼각형을 살짝 뚫고 올라간 종목이 돌파한 주의 저가까지 다시 내려오면 사요.",
+    stats: { a: [67, 0.612, 0.027, 962919], b: [83, 0.675, 0.034, 1163125] },
+    how: ["주봉 5·10·20·60주선이 위에서부터 차례로 놓여 있어야 해요(정배열). 시총 800억 이상.",
+      "최근 26주 안에 고점은 낮아지고 저점은 높아지는 삼각형이 있고, 그 주 종가가 윗선을 4% 이내로만 넘었을 때가 신호예요.",
+      "돌파 다음 4주 안에 돌파 주 저가까지 내려오면 그 가격에 지정가로 사요."],
+    sell: ["+10%면 익절, −10%면 손절, 최대 12주 들고 있어요."],
+    strong: [["지수가 60일 평균 위일 때", "더 좋았어요", "아래면 쉬어요"],
+      ["되돌림 때 외국인·기관이 둘 다 팔았을 때", "승률 71%·81%", "아니면 59%·66%"],
+      ["돌파 주 외국인+기관 순매수", "승률 65%·72%", "전체 61%·68%"]],
+    when: ["매수하는 날 시가가 갭 없이 열리거나 아래로 열릴 때가 좋았어요. 위로 갭이 뜬 날은 승률 56%·55%로 낮았어요."],
+    avoid: ["지수가 60일 평균 아래일 때", "돌파 폭이 4%를 넘게 크게 뚫은 경우(규칙에서 뺐어요)", "신호가 1년에 30~40번뿐이라 한두 번 결과로 판단하지 않기"],
+  },
+  A: {
+    name: "로또봉", sub: "주봉 · 거래대금 급등봉 뒤 고점 근처", key: "로또봉 개선판", tf: "주봉", wk: true,
+    eyebrow: "주봉 로또봉(매집봉) 개선판 · 신호 주 종가 매수",
+    hero: "주봉에서 거래대금이 크게 터진 봉이 나온 뒤 저가를 지키며 52주 고점 근처에 있는 종목을 사요.",
+    stats: { a: [487, 0.478, 0.015, 1155196], b: [660, 0.476, 0.015, 719474] },
+    how: ["시총 3천억 이상, 20주선과 60주선 위에서 2주 연속 마감.",
+      "최근 8주 안에 거래대금이 20주 평균의 3배(300억 이상) 넘게 터진 급등봉이 있고, 그 뒤 종가가 급등봉 저가를 지켰어요.",
+      "급등봉 윗꼬리가 25% 이하이고, 신호 주 종가가 52주 고점의 83% 이상일 때만 신호예요.",
+      "신호 주 종가에 사요. 실제로는 다음 주 첫 장 시가 근처예요."],
+    sell: ["+15%면 익절, −10%면 손절, 최대 4주 들고 있어요."],
+    strong: [["지수가 60일 평균 위일 때", "거래당 +1.7%", "아래면 +0.8%"]],
+    when: ["이기는 횟수는 절반이 안 되지만(48%), 이길 때 +15%로 크게 이겨요. 여러 번 나눠서 꾸준히 해야 결과가 나와요."],
+    avoid: ["외국인·기관 순매수로 더 좋아지는 조건은 못 찾았어요", "2025~26년엔 100만원이 72만원으로 줄어 최근 힘이 약해요"],
+  },
+};
+const josa = w => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? "이에요." : "예요."; };
+const TONE = { 좋음: "good", 보통: "mid", 약함: "weak", 쉬기: "rest" };
+const LABEL_SAY = { 좋음: "새로 사도 좋은 날이에요", 보통: "평소처럼 보면 되는 날이에요", 약함: "사더라도 적게, 조건 맞는 종목만 보는 날이에요", 쉬기: "새로 사지 않고 쉬어 가는 날이에요" };
+function labelOf(m) {
+  const g = MS.sig && MS.sig.regime && MS.sig.regime.methods; if (!g) return null;
+  if (m === "F") { const v = MS.sig.fibver; return v ? g["피보나치 " + v] : "쉬기"; }
+  return g[METH[m].key] || null;
+}
+
+// ---------- 오늘은 이래요: 조건을 화살표로 ----------
+function chain(m) {
+  const g = MS.sig && MS.sig.regime; if (!g || !g.ok) return null;
+  const S = [], up = g.trend_up, rel = g.rel_ma60, m5 = g.m5, m5e = g.m5_ew;
+  const ma = { t: `지수가 60일 평균보다 ${Math.abs(rel * 100).toFixed(1)}% ${rel >= 0 ? "위" : "아래"}`, tone: "mid" };
+  if (m === "E") {
+    ma.s = up ? "눌림목이 잘 맞던 장" : "눌림목이 약했던 장"; ma.tone = up ? "good" : "bad"; S.push(ma);
+    S.push(m5 >= 0.03 ? { t: `직전 5일 시장 ${p1(m5)}`, s: "크게 오른 뒤라 약했던 때", tone: "bad" } : m5 <= -0.03 ? { t: `직전 5일 시장 ${p1(m5)}`, s: "크게 빠진 뒤라 더 강했던 때", tone: "good" } : m5 < 0 ? { t: `직전 5일 시장 ${p1(m5)}`, s: "내린 뒤가 조금 더 좋았어요", tone: "good" } : { t: `직전 5일 시장 ${p1(m5)}`, s: "오른 뒤라 보통", tone: "mid" });
+    S.push(g.fomc_tomorrow ? { t: "다음 장은 FOMC 다음 날", s: "E가 약했던 날", tone: "bad" } : { t: "다음 장 FOMC 아님", s: "걸리는 날 없음", tone: "mid" });
+  } else if (m === "F") {
+    ma.s = up ? "원본을 쓰는 장" : "개선판만 쓰는 장"; ma.tone = up ? "good" : "bad"; S.push(ma);
+    if (up) S.push(m5 >= 0.03 ? { t: `직전 5일 시장 ${p1(m5)}`, s: "크게 오른 뒤라 약했던 때", tone: "bad" } : { t: `직전 5일 시장 ${p1(m5)}`, s: m5 < 0 ? "내린 뒤라 더 좋았던 때" : "보통", tone: m5 < 0 ? "good" : "mid" });
+    else S.push(g.imp_ok ? { t: `직전 5일 시장(종목 평균) ${p1(m5e)}`, s: "개선판 조건(−0.6% 이하)에 맞아요", tone: "good" } : { t: `직전 5일 시장(종목 평균) ${p1(m5e)}`, s: "개선판 조건(−0.6% 이하)이 아니에요", tone: "bad" });
+  } else if (m === "T") {
+    ma.s = up ? "삼각수렴이 잘 맞던 장" : "삼각수렴이 약했던 장"; ma.tone = up ? "good" : "bad"; S.push(ma);
+    if (up) S.push(m5 >= 0.03 ? { t: `직전 5일 시장 ${p1(m5)}`, s: "크게 오른 뒤라 약했던 때", tone: "bad" } : { t: `직전 5일 시장 ${p1(m5)}`, s: "걸리는 것 없음", tone: "mid" });
+    S.push({ t: `주봉 기준 ${md(MS.sig.last_week)} 주`, s: MS.sig.week_complete ? "이번 주 봉이 오늘로 끝나요" : "새 신호는 금요일 장 마감 뒤에 나와요", tone: "mid" });
+  } else {
+    ma.s = up ? "로또봉이 더 나았던 장" : "조금 약했던 장"; ma.tone = up ? "good" : "mid"; S.push(ma);
+    S.push({ t: `주봉 기준 ${md(MS.sig.last_week)} 주`, s: MS.sig.week_complete ? "이번 주 봉이 오늘로 끝나요" : "새 신호는 금요일 장 마감 뒤에 나와요", tone: "mid" });
+  }
+  const lab = labelOf(m) || "보통";
+  let name = METH[m].name;
+  if (m === "F") name = MS.sig.fibver ? "피보나치 " + MS.sig.fibver : "피보나치";
+  return { steps: S, lab, end: `오늘은 ${name} '${lab}'${josa(lab)} ${LABEL_SAY[lab] || ""}` };
+}
+function renderToday() {
+  const el = $("today"); if (!el) return;
+  if (!MS.sig) { el.innerHTML = `<div class="tnote">${esc(MS.err || "오늘 신호를 불러오는 중이에요…")}</div>`; return; }
+  const c = chain(MS.m);
+  if (!c) { el.innerHTML = `<div class="tnote">장세 기록이 모자라 오늘 판단을 못 했어요.</div>`; return; }
+  const nd = MS.sig.next_day ? md(MS.sig.next_day) : "";
+  el.innerHTML = `<div class="th"><b>오늘은 이래요</b><span>${md(MS.sig.asof)} 장 마감 기준 · ${nd} 매수 판단</span></div>
+    <div class="flow">${c.steps.map(s => `<div class="st ${s.tone}"><b>${esc(s.t)}</b><small>${esc(s.s || "")}</small></div><span class="ar" aria-hidden="true">→</span>`).join("")}<div class="st end ${TONE[c.lab] || "mid"}"><b>${esc(c.end)}</b></div></div>`;
+}
+
+// ---------- 매매법 버튼 ----------
+function renderMeth() {
+  $("meth").innerHTML = Object.entries(METH).map(([k, v]) => {
+    const lab = labelOf(k);
+    return `<button data-m="${k}" aria-pressed="${MS.m === k}"><b>${esc(v.name)}</b><small>${esc(v.sub)}</small>${lab ? `<i class="mlab ${TONE[lab]}">${esc(lab)}</i>` : ""}</button>`;
+  }).join("");
+  const M = METH[MS.m];
+  document.querySelector(".eyebrow").textContent = M.eyebrow;
+  document.querySelector(".hero h1").textContent = M.name + " 종목 차트";
+  $("heroP").textContent = M.hero;
+  document.title = M.name + " 종목 차트";
+}
+$("meth").addEventListener("click", e => {
+  const b = e.target.closest("[data-m]"); if (!b || b.dataset.m === MS.m) return;
+  MS.m = b.dataset.m; msSave(); renderAll(true);
+});
+
+// ---------- 숫자로 비교 (100만원) + 설명 ----------
+function renderNums() {
+  const pc = v => (v * 100).toFixed(1) + "%", av = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+  const res = v => `<b class="${v >= 1e6 ? "pos" : "neg"}">${fmtWon(v)}</b>`;
+  let h = `<table class="ntab"><thead><tr><th>매매법</th><th>2022~24 승률</th><th>2022~24 100만원 →</th><th>2025~26 승률</th><th>2025~26 100만원 →</th><th>거래당 평균</th></tr></thead><tbody>`;
+  for (const [k, v] of Object.entries(METH)) {
+    const a = v.stats.a, b = v.stats.b;
+    h += `<tr class="${k === MS.m ? "on" : ""}"><th>${esc(v.name)}<small>${a[0].toLocaleString()}번 · ${b[0].toLocaleString()}번 거래</small></th><td>${pc(a[1])}</td><td>${res(a[3])}</td><td>${pc(b[1])}</td><td>${res(b[3])}</td><td>${av(b[2])}</td></tr>`;
+  }
+  h += `</tbody></table><p class="nnote">2022~24년은 규칙을 찾은 기간, 2025~26년은 규칙을 바꾸지 않고 확인한 기간이에요. ‘100만원 →’은 각 기간 처음에 100만원으로 시작해 규칙대로만 사고판 뒤 남은 금액이에요. 거래당 평균은 2025~26년 기준이에요.</p>`;
+  const M = METH[MS.m];
+  if (M.steps) h += `<h4>조건이 하나씩 더 맞을 때 승률</h4><table class="ntab st2"><thead><tr><th>조건</th><th>2022~24</th><th>2025~26</th></tr></thead><tbody>${M.steps.map(([t, a, b]) => `<tr><th>${esc(t)}</th><td>${pc(a)}</td><td>${pc(b)}</td></tr>`).join("")}</tbody></table>`;
+  $("nums").innerHTML = `<summary>숫자로 비교하기 (100만원 기준)</summary>` + h;
+  const li = a => `<ul>${a.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  $("guide").innerHTML = `<summary>${esc(M.name)} 설명 · 사는 법, 파는 자리, 잘 맞는 때</summary>
+    <div class="gd"><div><h4>어떻게 고르고 사나요</h4>${li(M.how)}</div><div><h4>파는 자리</h4>${li(M.sell)}</div>
+    <div><h4>잘 맞았던 때</h4><ul>${M.strong.map(([t, a, b]) => `<li><b>${esc(t)}</b> · ${esc(a)} <small>(${esc(b)})</small></li>`).join("")}</ul></div>
+    <div><h4>이럴 때 사면 수익이 좋았어요</h4>${li(M.when)}</div><div><h4>피할 때</h4>${li(M.avoid)}</div></div>
+    <p class="nnote">승률 두 개는 앞이 2022~24년, 뒤가 2025~26년이에요. 지난 결과라서 앞으로도 같다는 보장은 없어요.</p>`;
+}
+
+// ---------- 조건 신호 ----------
+const COND4 = ["급등 폭 57% 넘음", "급등 전 20일 외국인 순매수", "급등일 상한가", "되돌림 때 외국인·기관이 함께 사지 않음"];
+const CONDT = ["돌파 주 외국인+기관 순매수", "돌파 뒤 외국인·기관이 둘 다 팔았음"];
+const mark = v => v === true ? "○" : v === false ? "✕" : "?";
+let EIDX = null;
+function eCond(o) {
+  if (!MS.sig) return null;
+  if (!EIDX) { EIDX = new Map(); for (const x of MS.sig.E) EIDX.set(x.tk + "|" + x.급등일, x); }
+  return EIDX.get(o.tk + "|" + o.surgeDate) || null;
+}
+const starOf = c => !!(c && c.ok >= 3);
+function badge(ok, n, star) { return `<span class="cb${star ? " star" : ""}">${star ? "★ " : ""}조건 ${ok}/${n}</span>`; }
+window.eBadge = o => { const x = eCond(o); return x ? badge(x.조건.ok, 4, starOf(x.조건)) : ""; };
+window.eStar = o => { const x = eCond(o); return x && starOf(x.조건) ? 1 : 0; };
+function condHTML(list, vals, extra, foot) {
+  return `<div class="conds"><b>조건 신호</b>${list.map((t, i) => `<div class="cr ${vals[i] === true ? "y" : vals[i] === false ? "n" : "q"}"><i>${mark(vals[i])}</i><span>${i < 9 ? "①②③④⑤"[i] + " " : ""}${esc(t)}${extra && extra[i] ? ` <small>${esc(extra[i])}</small>` : ""}</span></div>`).join("")}${foot ? `<p>${esc(foot)}</p>` : ""}</div>`;
+}
+function flowNote() { const f = MS.sig && MS.sig.flow_last; return f ? `?는 외국인·기관 자료가 모자라 아직 판단을 못 한 거예요(자료 ${md(f)}까지).` : "외국인·기관 자료가 아직 없어 ②④는 ?로 나와요."; }
+window.afterShowE = o => {
+  const x = eCond(o), el = $("conds");
+  if (MS.m !== "E") return;
+  const lab = labelOf("E");
+  if (lab && (lab === "약함" || lab === "쉬기")) { const sp = $("vd").querySelector("span"); if (sp && ["new", "hold", "wait"].includes(o.status)) sp.textContent += ` 다만 오늘 장세는 E규칙에 '${lab}'${josa(lab)}`; }
+  if (!x) { el.innerHTML = ""; return; }
+  const c = x.조건;
+  el.innerHTML = condHTML(COND4, c.c, [c.폭 != null ? `(지금 ${p1(c.폭)})` : "", "", "", ""],
+    `조건 ①~④는 피보나치에서 찾은 거라 E규칙에서는 참고로만 보세요. E에서는 대장주가 더 잘 맞았어요(승률 67%·70%, 일반 59%·59%). ${c.known < 4 ? flowNote() : ""}`);
+};
+
+// ---------- 매매법별 종목 목록 ----------
+function adjBars(tk) {
+  const e = res && res.list.find(o => o.tk === tk); if (e) return e.bars;
+  const x = (rawBy.get(tk) || []).filter(r => r.o > 0).map(r => ({ ...r })).sort((a, b) => (a.d < b.d ? -1 : 1));
+  const inv = x.map((r, i) => { if (!i) return 1; let k = x[i - 1].c * (1 + r.r / 100) / r.c; if (Math.abs(k - 1) <= 0.03) k = 1; return 1 / k; });
+  let fac = 1; for (let i = x.length - 1; i >= 0; i--) { const r = x[i]; r.o *= fac; r.h *= fac; r.l *= fac; r.c *= fac; fac *= inv[i]; }
+  return x;
+}
+function buildList() {
+  const s = MS.sig, m = MS.m, out = []; if (!s) return out;
+  if (m === "F") {
+    const tp = s.fibver === "개선판" ? 0.07 : 0.10, mh = s.fibver === "개선판" ? 5 : 20;
+    for (const x of s.F) {
+      const bars = adjBars(x.tk); if (!bars.length) continue;
+      const i = bars.findIndex(b => b.d === x.급등일), n = bars.length - 1;
+      out.push({ m, tk: x.tk, raw: x, tab: x.열림 ? "open" : "watch", bars, i, H: x.H, L: x.L, f382: x.H - 0.382 * (x.H - x.L), f618: x.l6, f786: x.l7,
+        buy: x.l5, add: x.l6, stop: x.l7, tp: x.l5 * (1 + tp), tpR: tp, mh, leader: true, addDone: false, close: bars[n].c, cap: bars[n].cap, surgeDate: x.급등일,
+        surgeRate: i >= 0 ? bars[i].r : 0, daysLeft: i >= 0 ? 15 - (n - i) : null, dist: bars[n].c / x.l5 - 1, cond: x.조건, star: starOf(x.조건),
+        lb: { buy: "0.5 매수", add: "0.618 매수", stop: "0.786 정리", tp: `익절 +${tp * 100}%` } });
+    }
+  } else if (m === "T") {
+    for (const x of s.T) {
+      const bars = adjBars(x.tk); if (!bars.length) continue; const n = bars.length - 1, ok = x.조건.filter(v => v).length;
+      out.push({ m, tk: x.tk, raw: x, tab: x.체결주 ? "done" : "wait", bars, wkOnly: true, buy: x.매수가, stop: x.매수가 * 0.9, tp: x.매수가 * 1.1, leader: false, close: bars[n].c, cap: bars[n].cap,
+        surgeDate: x.돌파주, flagT: "돌파", dist: bars[n].c / x.매수가 - 1, ok, star: ok >= 2, lb: { buy: "매수", stop: "손절 −10%", tp: "익절 +10%" } });
+    }
+  } else if (m === "A") {
+    for (const x of s.A) {
+      const bars = adjBars(x.tk); if (!bars.length) continue; const n = bars.length - 1;
+      out.push({ m, tk: x.tk, raw: x, tab: "sig", bars, wkOnly: true, buy: x.매수가, stop: x.매수가 * 0.9, tp: x.매수가 * 1.15, leader: false, close: bars[n].c, cap: bars[n].cap,
+        surgeDate: x.급등봉, flagT: "급등봉", dist: bars[n].c / x.매수가 - 1, star: false, lb: { buy: "신호 주 종가", stop: "손절 −10%", tp: "익절 +15%" } });
+    }
+  }
+  return out;
+}
+const MTABS = { F: [["open", "매수 대기"], ["watch", "관찰"]], T: [["wait", "매수 대기"], ["done", "이미 체결"]], A: [["sig", "이번 신호"]] };
+function vdM(o) {
+  const s = MS.sig, lab = labelOf(o.m), tail = lab === "쉬기" || lab === "약함" ? ` 다만 오늘 장세는 이 매매법에 '${lab}'${josa(lab)}` : "";
+  if (o.m === "F") {
+    const x = o.raw, dl = o.daysLeft != null ? md(addTD(lb(o), Math.max(0, o.daysLeft))) : "";
+    if (!x.열림) return { k: "no", ic: "…", t: "아직 들어갈 때가 아니에요.", s: `급등 뒤 거래대금 800억 넘게 오른 날이 먼저 나와야 해요. ${dl}까지 기다려 보고, 그 안에 안 열리면 끝나요.` };
+    if (!s.fibver) return { k: "no", ic: "…", t: "오늘은 피보나치를 쉬는 날이에요.", s: "지수가 60일 평균 아래인데 직전 5일 시장(종목 평균)이 −0.6% 이하가 아니라, 원본도 개선판도 조건이 아니에요." };
+    if (o.close < x.l6) return { k: "late", ic: "!", t: "조심하세요. 이미 0.618 아래로 마감했어요.", s: `이렇게 0.618 아래로 마감한 뒤 사면 지난 승률이 42%·47%로 크게 낮았어요(보통 58%·64%). 종가가 0.786 가격 ${won0(x.l7)} 아래면 끝이에요.` };
+    const rule = `${s.fibver}: 평단 +${o.tpR * 100}% 익절, 종가가 0.786 가격 ${won0(x.l7)} 아래면 정리, 최대 ${o.mh}거래일.`;
+    if (o.close <= x.l5) return { k: "go", ic: "✓", t: `들어가도 돼요. 0.5 ${won0(x.l5)}과 0.618 ${won0(x.l6)}에 절반씩 지정가.`, s: `종가가 이미 0.5 가격 아래라 다음 장에 첫 절반이 바로 체결될 수 있어요. ${rule}${tail}` };
+    return { k: "go", ic: "✓", t: `들어가도 돼요. 0.5 ${won0(x.l5)}에 절반, 0.618 ${won0(x.l6)}에 절반 지정가.`, s: `지금보다 ${(o.dist / (1 + o.dist) * 100).toFixed(1)}% 더 내려와야 첫 절반이 체결돼요. ${dl}까지 유효해요. ${rule}${tail}` };
+  }
+  if (o.m === "T") {
+    const x = o.raw, rule = `익절 ${won0(o.tp)}(+10%), 손절 ${won0(o.stop)}(−10%), 최대 12주.`;
+    if (x.체결주) return { k: "late", ic: "!", t: "이미 매수가에 닿은 종목이에요.", s: `${md(x.체결주)} 주에 돌파 주 저가 ${won0(x.매수가)}에 닿았어요. 새로 들어가기보다, 이미 산 사람은 ${rule}` };
+    if (o.dist <= 0) return { k: "go", ic: "✓", t: `들어가도 돼요. ${won0(x.매수가)}에 지정가.`, s: `종가가 이미 매수가 아래라 다음 장에 체결될 수 있어요. ${md(x.기한)}(금)까지 유효해요. ${rule}${tail}` };
+    return { k: "go", ic: "✓", t: `들어가도 돼요. ${won0(x.매수가)}에 지정가를 걸어 두세요.`, s: `돌파 주 저가예요. 지금보다 ${(o.dist / (1 + o.dist) * 100).toFixed(1)}% 더 내려와야 체결돼요. ${md(x.기한)}(금)까지 유효해요. ${rule}${tail}` };
+  }
+  const x = o.raw, rule = `익절 ${won0(o.tp)}(+15%), 손절 ${won0(o.stop)}(−10%), 최대 4주.`;
+  if (o.close >= o.tp) return { k: "late", ic: "!", t: "늦었어요. 이미 익절가 위예요.", s: `신호 주 종가 ${won0(x.매수가)}에서 이미 15% 넘게 올랐어요.` };
+  if (o.close <= o.stop) return { k: "end", ic: "×", t: "끝난 신호예요. 들어가지 마세요.", s: `신호 주 종가 ${won0(x.매수가)}에서 10% 넘게 빠져 손절 자리 아래예요.` };
+  if (o.dist <= 0.03) return { k: "go", ic: "✓", t: `들어가도 돼요. 다음 장 시가 근처에서 사요.`, s: `규칙은 신호 주(${md(x.신호주)} 주) 종가 ${won0(x.매수가)}에 사요. 지금 가격은 ${p1(o.dist)} 차이예요. ${rule}${tail}` };
+  return { k: "late", ic: "!", t: `지금 가격에는 늦었어요.`, s: `신호 주 종가 ${won0(x.매수가)}보다 ${p1(o.dist)} 위라 익절까지 남은 폭이 작아요. ${won0(x.매수가)} 근처로 내려오면 봐요.` };
+}
+function itemM(o) {
+  const n = names[o.tk] || (MS.sig.names || {})[o.tk], v = vdM(o);
+  const kt = { go: "진입 가능", late: "진입 늦음", no: "아직 아님", end: "끝남" }[v.k];
+  const cb = o.m === "F" ? badge(o.cond.ok, 4, o.star) : o.m === "T" ? badge(o.ok, 2, o.star) : "";
+  let val;
+  if (o.m === "F") val = `<b>${pct(o.dist)}</b><small>0.5까지 · ${o.daysLeft != null ? md(addTD(lb(o), Math.max(0, o.daysLeft))) + "까지" : ""}</small>`;
+  else if (o.m === "T") val = o.raw.체결주 ? `<b>${md(o.raw.체결주)} 주 체결</b><small>${md(o.raw.돌파주)} 주 돌파</small>` : `<b>${pct(o.dist)}</b><small>${md(o.raw.기한)}까지 진입</small>`;
+  else val = `<b class="${o.dist >= 0 ? "pos" : "neg"}">${pct(o.dist)}</b><small>${md(o.raw.신호주)} 주 신호</small>`;
+  return `<div class="itemw"><button class="item${o.tk === MS.sel ? " sel" : ""}" data-tk="${esc(o.tk)}">${av(o)}<span class="nm"><b>${esc(n || o.tk)}<span class="vk ${v.k}">${kt}</span>${cb}</b><small>${esc(mk(o.tk))}${n ? esc(o.tk) + " · " : ""}<span style="white-space:nowrap">종가 ${won(o.close)}</span></small></span><span class="val">${val}</span></button></div>`;
+}
+window.renderM = function (userPick) {
+  MS.list = buildList();
+  const tabs = MTABS[MS.m], cnt = {}; MS.list.forEach(o => cnt[o.tab] = (cnt[o.tab] || 0) + 1);
+  if (!tabs.some(t => t[0] === MS.tab[MS.m])) MS.tab[MS.m] = tabs[0][0];
+  $("tabs").innerHTML = tabs.map(([k, t]) => `<button role="tab" data-mtab="${k}" aria-selected="${MS.tab[MS.m] === k}">${t}<i>${cnt[k] || 0}</i></button>`).join("");
+  const q = $("q").value.trim().toLowerCase(), hit = tk => tk.toLowerCase().includes(q) || ((names[tk] || "") + "").toLowerCase().includes(q);
+  let arr = MS.list.filter(o => q ? hit(o.tk) : o.tab === MS.tab[MS.m]);
+  arr.sort((a, b) => (b.star - a.star) || Math.abs(a.dist) - Math.abs(b.dist));
+  $("tabs").style.opacity = q ? ".45" : "";
+  const empty = !MS.sig ? esc(MS.err || "신호 파일을 불러오는 중이에요…") : MS.m === "T" ? "매수 기간 안의 삼각수렴 신호가 없어요" : MS.m === "A" ? `${md(MS.sig.last_week)} 주 로또봉 신호가 없어요` : "해당하는 종목이 없어요";
+  $("list").innerHTML = arr.map(itemM).join("") || `<div class="none">${empty}</div>`;
+  const keep = !userPick && MS.list.find(o => o.tk === MS.sel);
+  showM(keep ? MS.sel : (arr[0] || {}).tk, false);
+};
+$("tabs").addEventListener("click", e => { const b = e.target.closest("[data-mtab]"); if (b) { MS.tab[MS.m] = b.dataset.mtab; msSave(); renderM(true); } });
+window.showM = function (tk, scroll) {
+  const o = MS.list.find(x => x.tk === tk);
+  if (!o) { $("view").hidden = true; cur = null; return; }
+  MS.sel = tk; cur = o; $("view").hidden = false;
+  document.querySelectorAll(".item").forEach(b => b.classList.toggle("sel", b.dataset.tk === tk));
+  const x = o.bars, n = x.length - 1, chg = n ? x[n].c / x[n - 1].c - 1 : 0, nm = names[o.tk] || (MS.sig.names || {})[o.tk];
+  $("vt").textContent = nm || o.tk; $("vc").textContent = nm ? o.tk : "";
+  const v = vdM(o);
+  $("vs").className = "chip c-" + ({ go: "new", late: "hold", no: "watch", end: "exit" }[v.k]); $("vs").textContent = MTABS[o.m].find(t => t[0] === o.tab)[1];
+  $("vs2").textContent = METH[o.m].name + " · " + METH[o.m].tf + " 차트";
+  $("vp").textContent = won(o.close) + "원";
+  $("vchg").className = chg > 0 ? "pos" : chg < 0 ? "neg" : "";
+  $("vchg").textContent = chg ? `${chg > 0 ? "▲" : "▼"} ${won(Math.abs(x[n].c - x[n - 1].c))} (${pct(chg)})` : "보합 (0.00%)";
+  const cap = o.cap ? ` · 시가총액 ${Math.round(o.cap / 1e8).toLocaleString("ko-KR")}억` : "";
+  const el = $("vd"); el.className = "verdict " + v.k; el.dataset.ic = v.ic; el.innerHTML = `<div><b>${esc(v.t)}</b><span>${esc(v.s)}</span></div>`;
+  let rows, say;
+  if (o.m === "F") {
+    const r = o.raw;
+    $("vm").textContent = `${mk(o.tk)}${o.surgeDate ? md(o.surgeDate) + " " + pct(o.surgeRate / 100) + " 급등" : ""}${cap}`;
+    rows = [["0.5 매수 (절반)", won0(r.l5), "var(--buy)"], ["0.618 매수 (절반)", won0(r.l6), "var(--add)"], [`익절 +${o.tpR * 100}%`, "평단 기준", "var(--tp)"], ["0.786 종가 정리", won0(r.l7), "var(--stop)"],
+      ["고점 H", won0(r.H), "var(--fib)"], ["저점 L", won0(r.L), "var(--fib)"], ["급등일", md(r.급등일), "var(--ink)"], ["진입 마감", o.daysLeft != null ? md(addTD(lb(o), Math.max(0, o.daysLeft))) : "–", "var(--faint)"]];
+    say = `0.5 가격 ${won0(r.l5)}에 절반, 0.618 가격 ${won0(r.l6)}에 나머지 절반을 사요. 둘 다 사면 평단은 ${won0((r.l5 + r.l6) / 2)}이고 익절은 ${won0((r.l5 + r.l6) / 2 * (1 + o.tpR))}이에요. 0.5만 샀다면 ${won0(r.l5 * (1 + o.tpR))}에서 익절해요.`;
+    $("conds").innerHTML = condHTML(COND4, o.cond.c, [o.cond.폭 != null ? `(지금 ${p1(o.cond.폭)})` : "", "", "", ""],
+      `넷 다 맞으면 지난 승률 77%·75%(전체 62%·64%)였어요. 3개 이상이면 ★를 붙이고 목록 위로 올려요. ${o.cond.known < 4 ? flowNote() : ""}`);
+  } else if (o.m === "T") {
+    const r = o.raw;
+    $("vm").textContent = `${mk(o.tk)}${md(r.돌파주)} 주 삼각형 돌파(윗선보다 ${p1(r.돌파폭)})${cap}`;
+    rows = [["매수 (돌파 주 저가)", won0(r.매수가), "var(--buy)"], ["익절 +10%", won0(o.tp), "var(--tp)"], ["손절 −10%", won0(o.stop), "var(--stop)"], ["돌파 주", md(r.돌파주) + " 주", "var(--ink)"], ["진입 마감", md(r.기한) + "(금)", "var(--faint)"], ["체결", r.체결주 ? md(r.체결주) + " 주" : "아직", "var(--buy)"]];
+    say = `주봉 삼각형을 뚫은 주의 저가 ${won0(r.매수가)}까지 다시 내려오면 사요. 사고 나면 +10% 익절, −10% 손절, 최대 12주예요.`;
+    $("conds").innerHTML = condHTML(CONDT, r.조건, null, `되돌림 때 외국인·기관이 둘 다 판 경우 지난 승률 71%·81%(아니면 59%·66%), 돌파 주에 외국인+기관이 산 경우 65%·72%(전체 61%·68%)였어요. 둘 다 맞으면 ★를 붙여요. 주 단위로 더한 값이라 백테스트와 기준이 조금 달라요.`);
+  } else {
+    const r = o.raw;
+    $("vm").textContent = `${mk(o.tk)}${md(r.급등봉)} 주 급등봉 · 52주 고점의 ${(r.고점비 * 100).toFixed(0)}%${cap}`;
+    rows = [["매수 (신호 주 종가)", won0(r.매수가), "var(--buy)"], ["익절 +15%", won0(o.tp), "var(--tp)"], ["손절 −10%", won0(o.stop), "var(--stop)"], ["신호 주", md(r.신호주) + " 주", "var(--ink)"], ["급등봉", md(r.급등봉) + " 주", "var(--ink)"], ["급등봉 윗꼬리", (r.윗꼬리 * 100).toFixed(0) + "%", "var(--faint)"], ["최대 보유", "4주", "var(--faint)"]];
+    say = `신호 주 종가 ${won0(r.매수가)}에 사요(실제로는 다음 주 첫 장). +15% 익절, −10% 손절, 최대 4주예요.`;
+    $("conds").innerHTML = `<div class="conds"><b>조건 신호</b><p>로또봉은 외국인·기관 순매수로 더 좋아지는 조건을 못 찾았어요. 대신 지수가 60일 평균 위일 때 거래당 수익이 두 배쯤 좋았어요(+1.7% vs +0.8%).</p></div>`;
+  }
+  $("say").textContent = say;
+  $("info").innerHTML = rows.map(([t, v, c]) => `<div style="--c:${c}"><span>${t}</span><b>${v}</b></div>`).join("");
+  $("tf").hidden = !!o.wkOnly; $("fibmore").hidden = o.m !== "F"; $("cpBuy").hidden = true; $("rules").hidden = true;
+  fibLabel(); draw();
+  if (scroll && innerWidth <= 960) $("view").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+};
+
+function renderAll(userPick) {
+  renderMeth(); renderToday(); renderNums();
+  const e = MS.m === "E";
+  $("pillsE").hidden = !e; $("cpList").hidden = !e;
+  if (e) { $("tf").hidden = false; $("fibmore").hidden = false; $("cpBuy").hidden = false; $("rules").hidden = false; }
+  if (typeof res !== "undefined" && res) render(userPick);
+}
+(async () => {
+  renderAll(false);
+  try {
+    const r = await fetch("data/signals.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error(r.status);
+    MS.sig = await r.json(); EIDX = null;
+  } catch (e) { MS.err = "오늘 신호 파일(data/signals.json)이 아직 없어요. 자동 갱신이 한 번 돌면 생겨요."; }
+  renderAll(false);
+})();
 }
