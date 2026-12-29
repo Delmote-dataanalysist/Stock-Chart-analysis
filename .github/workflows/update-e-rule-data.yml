@@ -1,0 +1,42 @@
+name: E규칙 데이터 자동 갱신
+
+on:
+  schedule:
+    - cron: "30 9 * * 1-5"
+    - cron: "30 11 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: e-rule-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 라이브러리 설치
+        run: pip install -q "pykrx>=1.2.10" pandas
+      - name: KRX에서 데이터 받아 latest.csv·weekly.csv 갱신
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: python e-rule-site/tools/update_data.py
+      - name: 바뀐 파일 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add e-rule-site/data/latest.csv e-rule-site/data/weekly.csv
+          if git diff --cached --quiet; then
+            echo "바뀐 내용 없음"
+          else
+            git commit -m "E규칙 데이터 자동 갱신 $(TZ=Asia/Seoul date +%F)"
+            git push
+          fi
