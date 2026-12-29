@@ -2,9 +2,10 @@ name: E규칙 데이터 자동 갱신
 
 on:
   schedule:
+    # 평일 한국 시간 18:30, 20:30 (첫 번째가 실패하거나 KRX 집계가 늦으면 두 번째가 채움)
     - cron: "30 9 * * 1-5"
     - cron: "30 11 * * 1-5"
-  workflow_dispatch: {}
+  workflow_dispatch: {}   # Actions 탭의 'Run workflow' 버튼으로 바로 실행
 
 permissions:
   contents: write
@@ -19,21 +20,32 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
       - name: 라이브러리 설치
         run: pip install -q "pykrx>=1.2.10" pandas
+
       - name: KRX에서 데이터 받아 latest.csv·weekly.csv 갱신
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
         run: python e-rule-site/tools/update_data.py
+
+      - name: 네 매매법 오늘 신호 만들기 (signals.json)
+        continue-on-error: true   # 여기서 실패해도 위 데이터는 올라감
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: python e-rule-site/tools/make_signals.py
+
       - name: 바뀐 파일 올리기
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add e-rule-site/data/latest.csv e-rule-site/data/weekly.csv
+          git add e-rule-site/data/latest.csv e-rule-site/data/weekly.csv e-rule-site/data/signals.json e-rule-site/data/market_regime_history.csv e-rule-site/data/flow/flow.csv 2>/dev/null || git add e-rule-site/data
           if git diff --cached --quiet; then
             echo "바뀐 내용 없음"
           else
